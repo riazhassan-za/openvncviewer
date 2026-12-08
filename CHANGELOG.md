@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-08
+
+### Added
+
+- **Dark mode on Windows 10** (#43). The viewer stayed light there even with
+  Windows set to dark: Qt's default Windows 10 style draws with the native
+  theme, which has no dark version. While Windows is in dark mode the viewer
+  now uses Qt's Fusion style, which has one, and it switches back when
+  Windows changes to light, including while the viewer is open. In light mode,
+  and on Windows 11, which was already dark, nothing changes.
+
 ## [0.18.1] - 2026-12-08
 
 ### Fixed
@@ -791,7 +802,8 @@ First public release.
 - The remote view read its client attribute during `__init__`, before it was
   assigned, because Qt dispatches an event from `setMouseTracking`.
 
-[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.0...v0.17.1
