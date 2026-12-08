@@ -29,7 +29,7 @@ sent the right thing. You do **not** need a Mac to work on this project.
 ## Windows executable dependencies
 
 The release build uses `requirements-build-windows.txt`, a complete wheel-only
-lock for Windows x64 / Python 3.13. It includes the
+lock for Windows x64 and ARM64 / Python 3.13. It includes the
 transitive dependencies and the packaging tools, so installing the local project
 does not fetch an unchecked build backend. The test matrix still exercises the
 dependency ranges in `pyproject.toml`.
@@ -45,7 +45,8 @@ python -m pip check
 
 When changing the pins in `requirements.txt` or `requirements-dev.txt`, refresh
 the build lock in the same PR. Download the intended wheels into an empty folder
-with `pip download --only-binary=:all:` for Windows x64, including `pip`,
+with `pip download --only-binary=:all:` for both `win_amd64` and `win_arm64`
+(`--platform win_amd64` and `--platform win_arm64`), including `pip`,
 `setuptools`, `wheel` and every transitive dependency for Python 3.13.
 Use `python -m pip hash <wheel>` to obtain each
 SHA256, then record exact versions and those hashes in the lock. Check it by

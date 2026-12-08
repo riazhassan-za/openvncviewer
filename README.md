@@ -5,7 +5,7 @@ standard VNC servers.**
 
 [![CI](https://github.com/riazhassan-za/openvncviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/riazhassan-za/openvncviewer/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6.svg)](#platform-support)
+[![Platform: Windows x64 | ARM64](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20ARM64-0078D6.svg)](#platform-support)
 
 It scales the remote desktop to whatever size the client window happens to be.
 It logs in to **macOS Screen Sharing** with a real macOS account name and
@@ -43,9 +43,10 @@ fight that, this exists.
 
 ## Requirements
 
-**This is a Windows x64 application.** It runs on 64-bit Windows 10 (1809 or
-later) and Windows 11, and nothing else — see [Platform support](#platform-support)
-below for exactly what that rules out and why.
+**This is a 64-bit Windows application (x64 and ARM64).** It runs on 64-bit
+Windows 10 (1809 or later) and Windows 11, and nothing else — see
+[Platform support](#platform-support) below for exactly what that rules out
+and why.
 
 Connect it to either:
 
@@ -60,10 +61,10 @@ For a Mac, the legacy "VNC viewers may control screen with password" option is
 
 | | |
 | --- | --- |
-| **This viewer runs on** | 64-bit (x64) Windows 10 1809+ and Windows 11 |
+| **This viewer runs on** | 64-bit Windows 10 1809+ and Windows 11 (x64 and ARM64) |
 | **It connects to** | macOS Screen Sharing, and standard VNC servers on any OS |
 
-Two separate things, worth not confusing. The **viewer** is a Windows x64
+Two separate things, worth not confusing. The **viewer** is a 64-bit Windows
 application and is not built for anything else. What it **talks to** is
 unrestricted — a VNC server is a VNC server whether it runs on macOS, Linux or
 Windows.
@@ -71,7 +72,7 @@ Windows.
 The code beneath the UI is portable Python and carries no Windows assumptions
 in the protocol layer, but only Windows has been exercised, the keyboard
 mapping assumes a PC keyboard, and saved-password encryption is Windows DPAPI.
-Treat "Windows x64" as the supported target, not an accident of packaging.
+Treat "64-bit Windows" as the supported target, not an accident of packaging.
 
 See [Install](#prebuilt-executable) for which Windows versions and
 architectures are ruled out, and [TODO.md](TODO.md) §2 for what changing that
@@ -103,19 +104,17 @@ connected to.
 Download from the
 [latest release](https://github.com/riazhassan-za/openvncviewer/releases):
 
-`OpenVNCViewer-x64.exe` — a single file with Python, PySide6 and cryptography
-bundled, for 64-bit Windows 10 (1809+) or Windows 11. Nothing to install. It is
-unsigned, so SmartScreen will warn on first run; `SHA256SUMS.txt` on the release
-lets you verify what you downloaded.
+`OpenVNCViewer-x64.exe` and `OpenVNCViewer-arm64.exe` — single-file
+executables with Python, PySide6 and cryptography bundled, for 64-bit Windows
+10 (1809+) or Windows 11 (x64 or ARM64). Nothing to install. They are unsigned,
+so SmartScreen will warn on first run; `SHA256SUMS.txt` on the release lets you
+verify what you downloaded.
 
-**32-bit Windows, Windows 7/8 and ARM64 are not supported**, and none of those
-is an oversight:
+**32-bit Windows and Windows 7/8 are not supported**, and neither is an
+oversight:
 
 - **32-bit** — PySide6 has never published a 32-bit wheel, in any release.
 - **Windows 7/8** — Qt 6 requires Windows 10, so even a 64-bit build cannot run.
-- **ARM64** — PySide6 does publish an ARM64 wheel, but `cryptography` dropped
-  its Windows ARM64 wheel after 46.0.3. Building it would mean shipping a
-  crypto library four major versions behind in an app that handles passwords.
 
 [TODO.md](TODO.md) §2 has the detail, including what supporting them would
 take.
@@ -578,8 +577,8 @@ Produces `dist\OpenVNCViewer.exe` (~49 MB). The spec excludes the PySide6
 modules the viewer never touches (WebEngine, Quick, 3D, Multimedia and
 friends), which is most of the download size.
 
-You get a binary for whatever architecture you build on; CI builds x64 and
-names it per architecture.
+You get a binary for whatever architecture you build on; CI builds x64 and ARM64
+and names each per architecture.
 
 A 32-bit or Windows 7/8 build is **not** a matter of choosing a different
 interpreter: PySide6 has never published a 32-bit wheel, and Qt 6 requires
