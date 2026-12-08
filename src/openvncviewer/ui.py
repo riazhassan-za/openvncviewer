@@ -967,7 +967,7 @@ class MainWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setHandleWidth(4)
-        self.splitter.setStyleSheet("QSplitter::handle { background-color: #ddd; }")
+        self.splitter.setStyleSheet("QSplitter::handle { background-color: palette(mid); }")
         self.splitter.splitterMoved.connect(self._remember_sidebar_width)
         # The sidebar's share of the window, kept so it reopens where it was.
         self._sidebar_fraction = SIDEBAR_FRACTION

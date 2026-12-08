@@ -96,10 +96,12 @@ class HostListPanel(QWidget):
 
         # List widget for servers
         self.list_widget = QListWidget()
+        # Palette roles rather than fixed colours, so it follows dark mode: a
+        # fixed light background left Qt's white dark-mode text unreadable.
         self.list_widget.setStyleSheet("""
             QListWidget {
-                background-color: #f5f5f5;
-                border: 1px solid #ddd;
+                background-color: palette(base);
+                border: 1px solid palette(mid);
                 border-radius: 4px;
             }
             QListWidget::item {
@@ -107,11 +109,11 @@ class HostListPanel(QWidget):
                 border-radius: 3px;
             }
             QListWidget::item:hover {
-                background-color: #e8e8e8;
+                background-color: palette(midlight);
             }
             QListWidget::item:selected {
-                background-color: #0078d4;
-                color: white;
+                background-color: palette(highlight);
+                color: palette(highlighted-text);
             }
         """)
         self.list_widget.itemDoubleClicked.connect(self._on_item_double_clicked)
@@ -141,7 +143,7 @@ class HostListPanel(QWidget):
 
         # Status indicator
         self.status_label = QLabel("No servers saved")
-        self.status_label.setStyleSheet("color: #666; font-size: 11px;")
+        self.status_label.setStyleSheet("color: palette(placeholder-text); font-size: 11px;")
         layout.addWidget(self.status_label)
 
         layout.addStretch()
