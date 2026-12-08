@@ -19,7 +19,7 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     # No "License ::" classifier: it is invalid alongside the PEP 639
     # `license` expression above, and setuptools rejects the combination.
-    # Windows x64 is the supported target, not an accident of packaging: Qt 6
+    # 64-bit Windows (x64 and ARM64) is the supported target, not an accident of packaging: Qt 6
     # needs Windows 10, PySide6 ships no win32 wheel, and saved-password
     # encryption is DPAPI. See README "Platform support".
     "Operating System :: Microsoft :: Windows :: Windows 10",

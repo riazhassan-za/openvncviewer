@@ -44,25 +44,42 @@ jobs:
         # visible in the log rather than an empty buffer.
         run: python -X faulthandler -m unittest discover -s tests -t . -v
 
+  test-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUNBUFFERED: "1"
+        run: python -X faulthandler -m unittest discover -s tests -t . -v
+
   build:
-    needs: test
+    needs: [test, test-arm64]
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # One entry today, but kept as a matrix because the architecture is
-        # threaded through the artifact name and the PE check below.
-        #
         # Why there is nothing else here, so nobody re-derives it:
         #   32-bit  - PySide6 has never published a win32 wheel, in any release.
         #   Win 7/8 - Qt 6 requires Windows 10, so even x64 cannot run there.
-        #   ARM64   - PySide6 does publish win_arm64, but cryptography only did
-        #             for 46.0.0-46.0.3 and dropped it. Building ARM64 means
-        #             shipping a crypto library four major versions behind, in
-        #             an app that handles account passwords. Not worth it.
         include:
           - arch: x64
             runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -202,16 +219,17 @@ jobs:
 
           ### Download
 
-          `OpenVNCViewer-x64.exe` is a single file with Python, PySide6 and
-          cryptography bundled. Nothing to install.
+          `OpenVNCViewer-x64.exe` and `OpenVNCViewer-arm64.exe` are single-file
+          executables with Python, PySide6 and cryptography bundled. Nothing to
+          install.
 
-          Requires **64-bit Windows 10 (1809+) or Windows 11**. Verify your
-          download against `SHA256SUMS.txt`.
+          Requires **64-bit Windows 10 (1809+) or Windows 11** (x64 or ARM64).
+          Verify your download against `SHA256SUMS.txt`.
 
           The build is unsigned, so SmartScreen will warn on first run.
 
-          32-bit Windows, Windows 7/8 and ARM64 are not supported. See
-          TODO.md section 2 for why each is blocked.
+          32-bit Windows and Windows 7/8 are not supported. See TODO.md
+          section 2 for why each is blocked.
           EOF
 
           echo "--- release notes ---"
