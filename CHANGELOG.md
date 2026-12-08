@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-08
+
+### Added
+
+- **A native Windows ARM64 build** (#39, from @alexuaua).
+  `OpenVNCViewer-arm64.exe` is published alongside `OpenVNCViewer-x64.exe`,
+  for Snapdragon and other ARM64 Windows 11 machines, which until now ran the
+  x64 build under emulation. CI tests and builds it on an ARM64 runner and
+  checks the binary's architecture before it is released.
+
+### Changed
+
+- **cryptography 50.0.0 → 51.0.1.** 51.0.0 restored the Windows ARM64 wheel
+  that cryptography had dropped after 46.0.3, which is what had blocked the
+  ARM64 build.
+
 ## [0.17.1] - 2026-10-28
 
 ### Fixed
@@ -764,7 +780,8 @@ First public release.
 - The remote view read its client attribute during `__init__`, before it was
   assigned, because Qt dispatches an event from `setMouseTracking`.
 
-[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.16.0...v0.16.1
