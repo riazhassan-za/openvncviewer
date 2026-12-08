@@ -18,13 +18,33 @@
 import argparse
 import sys
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
 from . import __version__
 from .ui import WHEEL_SPEED_DEFAULT, MainWindow, default_history_path
 
 DEFAULT_PORT = 5900
+
+
+def follow_dark_mode(app):
+    """Use Fusion while Windows is in dark mode, where Qt would stay light.
+
+    windowsvista, Qt's default style on Windows 10, draws with the native
+    theme, which has no dark variant, so it ignores dark mode. Fusion has a
+    dark palette. windows11, the default on Windows 11, already follows dark
+    mode, and so does any style chosen with -style, so those are left alone.
+    """
+    native = app.style().name()
+    if native != "windowsvista":
+        return
+
+    def apply(scheme):
+        app.setStyle("Fusion" if scheme == Qt.ColorScheme.Dark else native)
+
+    apply(app.styleHints().colorScheme())
+    # Follows the Windows setting when it is changed while the viewer is open.
+    app.styleHints().colorSchemeChanged.connect(apply)
 
 
 def main():
@@ -44,6 +64,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OpenVNCViewer")
     app.setApplicationVersion(__version__)
+    follow_dark_mode(app)
 
     settings = QSettings(str(default_history_path().with_name("interface.ini")),
                          QSettings.IniFormat)
