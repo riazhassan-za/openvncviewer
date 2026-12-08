@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-08
+
+### Fixed
+
+- **The saved-servers list is readable in Windows dark mode** (#38,
+  reported by @charlesdrakon-cmyk). It had a fixed near-white background,
+  and dark mode's white text on it was unreadable. The list, its hover and
+  selection colours, the status line under it and the divider beside it now
+  follow the Windows theme. In light mode the list is now white rather than
+  light grey, and a selected server uses the Windows accent colour.
+
 ## [0.18.0] - 2026-12-08
 
 ### Added
@@ -780,7 +791,8 @@ First public release.
 - The remote view read its client attribute during `__init__`, before it was
   assigned, because Qt dispatches an event from `setMouseTracking`.
 
-[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.16.1...v0.17.0
