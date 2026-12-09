@@ -20,15 +20,15 @@ from pathlib import Path
 from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QObject,
                             QPoint, QRect, QRectF, QSize, QStandardPaths, Qt,
                             QTimer, QUrl, Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QImage, QImageReader,
-                           QKeySequence, QPainter, QPixmap)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage,
+                           QImageReader, QKeySequence, QPainter, QPixmap)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QFormLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QMessageBox, QProgressDialog,
                                QPushButton, QSlider,
                                QSpinBox, QVBoxLayout, QWidget, QTextEdit, QRadioButton,
-                               QButtonGroup, QSplitter, QTabWidget)
+                               QButtonGroup, QSplitter, QStyle, QTabWidget)
 
 from . import __version__, secretstore
 from .history import PICTURE_QUALITIES, ServerHistory
@@ -76,6 +76,16 @@ def decode_jpeg(data, width, height):
     if image.isNull():
         raise RFBError(f"undecodable Tight JPEG ({reader.errorString()})")
     return bytes(image.convertToFormat(QImage.Format_RGB32).constBits())
+
+
+# Ctrl+Alt+PgUp/PgDn switch tabs, as in Remote Desktop clients. Ctrl+Tab and
+# Ctrl+W are left to the remote, where Mac and Windows apps both use them.
+TAB_SWITCH_MODIFIERS = Qt.ControlModifier | Qt.AltModifier
+
+
+def _is_tab_switch(event):
+    return (event.key() in (Qt.Key_PageUp, Qt.Key_PageDown)
+            and event.modifiers() & TAB_SWITCH_MODIFIERS == TAB_SWITCH_MODIFIERS)
 
 
 # Qt key -> X11 keysym. Meta maps to Super_L, which macOS treats as Command.
@@ -404,9 +414,9 @@ class RemoteView(QWidget):
         # Claim the key before Qt decides it is a shortcut. Without this Alt
         # opens the menu bar and never reaches the remote at all, and Alt+F is
         # eaten as a menu mnemonic. F11 stays ours, or full screen would be a
-        # one-way door with no way back.
+        # one-way door with no way back, and so do the tab-switching keys.
         if (self._client and event.type() == QEvent.Type.ShortcutOverride
-                and event.key() != Qt.Key_F11):
+                and event.key() != Qt.Key_F11 and not _is_tab_switch(event)):
             event.accept()
             return True
 
@@ -984,6 +994,11 @@ class Session(QWidget):
         self.label = ""
         self.connected = False
         self.send_alt_shortcuts = False
+        # In front, it gets screen updates and the clipboard; the window sets
+        # this. A drop that ran out of retries behind another tab waits here
+        # to be reported until this one is looked at.
+        self.active = False
+        self.unseen_failure = ""
         self.signals = ClientSignals()
         self.signals.resized.connect(self._session_resized)
         self.signals.damaged.connect(self._session_damaged)
@@ -1012,6 +1027,24 @@ class Session(QWidget):
     def host(self):
         """The server this session is for, or is redialling."""
         return self._session["host"] if self._session else ""
+
+    @property
+    def idle(self):
+        """Nothing up and nothing being redialled: free for a new connection."""
+        return self.client is None and not self._reconnect_timer.isActive()
+
+    def set_active(self, active):
+        """Bring this session to the front, or send it behind another.
+
+        Behind, it stays connected but stops asking for screen updates, and it
+        neither sends nor receives the clipboard. Back in front it catches up
+        on the screen, and is offered whatever was copied meanwhile.
+        """
+        self.active = active
+        if self.client is not None:
+            self.client.set_paused(not active)
+        if active:
+            self._on_local_clipboard()
 
     def _set_status(self, text):
         self.status_text = text
@@ -1052,6 +1085,7 @@ class Session(QWidget):
         # told the last one and offer the current contents once it is up.
         self._clipboard_echo = None
         self._clipboard_primed = False
+        self.unseen_failure = ""
         self.view.wheel_speed = wheel_speed
         # Encrypt now, while the password is still in hand. An empty token
         # means "forget whatever was saved for this server".
@@ -1081,7 +1115,12 @@ class Session(QWidget):
             jpeg_quality=jpeg_quality, decode_jpeg=decode_jpeg,
         )
         self.view.attach(self.client)
-        self.view.setFocus()
+        if self.active:
+            self.view.setFocus()
+        else:
+            # A redial behind another tab: it must not take the keyboard from
+            # the tab in front, nor ask for screens nobody can see.
+            self.client.set_paused(True)
         self._set_status(f"Connecting to {host}:{port}...")
         self.client.start()
 
@@ -1194,14 +1233,14 @@ class Session(QWidget):
 
     def _on_remote_clipboard(self, text):
         """The server copied something; mirror it locally."""
-        if not self.share_clipboard or not text:
+        if not (self.share_clipboard and self.active and text):
             return
         self._clipboard_echo = text
         QApplication.clipboard().setText(text)
 
     def _on_local_clipboard(self):
         """We copied something; offer it to the server."""
-        if not (self.share_clipboard and self.client):
+        if not (self.share_clipboard and self.active and self.client):
             return
         text = QApplication.clipboard().text()
         if not text or text == self._clipboard_echo:
@@ -1269,7 +1308,9 @@ class MainWindow(QMainWindow):
         # so a single session looks the way the viewer always has.
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.setTabBarAutoHide(True)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)  # dragged into any order
+        self.tabs.tabCloseRequested.connect(self.close_tab)
         self.splitter.addWidget(self.tabs)
 
         self.setCentralWidget(self.splitter)
@@ -1313,9 +1354,23 @@ class MainWindow(QMainWindow):
         # The panel's own « and » buttons must keep the menu tick truthful.
         self.host_panel.collapsed_changed.connect(self._on_sidebar_collapsed)
 
+        view_menu.addSeparator()
+        self.next_tab_action = QAction("&Next Tab", self)
+        self.next_tab_action.setShortcut(QKeySequence("Ctrl+Alt+PgDown"))
+        self.next_tab_action.triggered.connect(lambda: self._step_tab(1))
+        self.previous_tab_action = QAction("&Previous Tab", self)
+        self.previous_tab_action.setShortcut(QKeySequence("Ctrl+Alt+PgUp"))
+        self.previous_tab_action.triggered.connect(lambda: self._step_tab(-1))
+        for action in (self.next_tab_action, self.previous_tab_action):
+            action.setShortcutContext(Qt.ApplicationShortcut)
+            view_menu.addAction(action)
+
         # Also owned by the window, so F11 still works once the menu bar is
-        # hidden - otherwise full screen would be a one-way door.
-        self.addAction(self.fullscreen_action)
+        # hidden - otherwise full screen would be a one-way door. The same
+        # goes for switching tabs.
+        for action in (self.fullscreen_action, self.next_tab_action,
+                       self.previous_tab_action):
+            self.addAction(action)
 
         help_menu = self.menuBar().addMenu("&Help")
         self.check_updates_action = help_menu.addAction(
@@ -1335,7 +1390,7 @@ class MainWindow(QMainWindow):
         self.last_connection = ("", 5900, "", WHEEL_SPEED_DEFAULT)
 
         # Last, since bringing a session to the front updates the menus.
-        self.tabs.currentChanged.connect(self._sync)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         self._add_session()
 
         self._restore_preferences()
@@ -1356,15 +1411,58 @@ class MainWindow(QMainWindow):
         session = Session()
         session.changed.connect(self._sync)
         session.remember.connect(self._remember)
-        session.failed.connect(self._on_session_failed)
+        session.failed.connect(
+            lambda reason: self._on_session_failed(session, reason))
         self.tabs.addTab(session, "Not connected")
         return session
 
+    def _tab_for(self, host):
+        """The tab showing, redialling or last refused by host, preferring
+        the one in front; None if there is none."""
+        return next((session for session in [self.session] + self.sessions()
+                     if session.host == host), None)
+
+    def _step_tab(self, step):
+        self.tabs.setCurrentIndex(
+            (self.tabs.currentIndex() + step) % self.tabs.count())
+
+    def close_tab(self, index):
+        """End a tab's session. The last tab stays, as an empty one."""
+        session = self.tabs.widget(index)
+        session.disconnect()
+        if self.tabs.count() > 1:
+            self.tabs.removeTab(index)
+            session.deleteLater()
+
+    def _on_tab_changed(self):
+        current = self.session
+        for session in self.sessions():
+            session.set_active(session is current)
+        if current.client is not None:
+            current.view.setFocus()
+        reason, current.unseen_failure = current.unseen_failure, ""
+        self._sync()
+        if reason:
+            QMessageBox.warning(self, "Disconnected", reason)
+
     def _sync(self):
         """Bring the window into line with its sessions after any change."""
-        for index, session in enumerate(self.sessions()):
+        sessions = self.sessions()
+        bar = self.tabs.tabBar()
+        for index, session in enumerate(sessions):
             self.tabs.setTabText(index, session.label or session.host
                                  or "Not connected")
+            # A tab behind another that gave up says so until it is looked at.
+            failed = bool(session.unseen_failure)
+            bar.setTabTextColor(index, QColor(Qt.red) if failed else QColor())
+            self.tabs.setTabIcon(index, self.style().standardIcon(
+                QStyle.SP_MessageBoxWarning) if failed else QIcon())
+        # Full screen belongs to the remote desktop alone.
+        bar.setVisible(len(sessions) > 1
+                       and not self.fullscreen_action.isChecked())
+        self.host_panel.set_connected_hosts(
+            session.host for session in sessions if session.connected)
+
         session = self.session
         self.setWindowTitle(f"{session.label} - OpenVNCViewer" if session.label
                             else "OpenVNCViewer")
@@ -1376,17 +1474,18 @@ class MainWindow(QMainWindow):
             self._key_hook.install()
         else:
             self._key_hook.uninstall()
-        if session.connected:
-            self.host_panel.set_connected_state(session.host)
-        else:
-            self.host_panel.set_disconnected_state()
 
     def _remember(self, positional, session):
         self.history.remember(*positional, **session)
         self.host_panel.refresh_list()  # highlighted again by _sync
 
-    def _on_session_failed(self, reason):
-        QMessageBox.warning(self, "Disconnected", reason)
+    def _on_session_failed(self, session, reason):
+        if session is self.session:
+            QMessageBox.warning(self, "Disconnected", reason)
+        else:
+            # Not now: it would be about a desktop you are not looking at.
+            session.unseen_failure = reason
+            self._sync()
 
     def _remote_has_keyboard(self):
         """Whether a key typed now would go to the remote session.
@@ -1410,8 +1509,11 @@ class MainWindow(QMainWindow):
                    wheel_speed=WHEEL_SPEED_DEFAULT, server_name="",
                    save_password=False, share_clipboard=True,
                    alt_is_command=True, auto_reconnect=False,
-                   send_alt_shortcuts=True, picture_quality="high"):
-        """Connect the session in front, replacing whatever it was showing."""
+                   send_alt_shortcuts=True, picture_quality="high",
+                   new_tab=False):
+        """Connect the session in front, replacing whatever it was showing,
+        or a new tab - unless the one in front is idle, which is used rather
+        than left behind empty."""
         self.last_connection = (host, port, username, wheel_speed)
         # Revoking a saved password is not a history update and must not wait
         # for the connection to succeed. Untick the box, fail to connect, and
@@ -1420,10 +1522,14 @@ class MainWindow(QMainWindow):
         # records nothing and a known one keeps its place in the list.
         if not save_password:
             self.history.forget_password(host)
-        self.session.connect_to(host, port, username, password, wheel_speed,
-                                server_name, save_password, share_clipboard,
-                                alt_is_command, auto_reconnect,
-                                send_alt_shortcuts, picture_quality)
+        session = self.session
+        if new_tab and not session.idle:
+            session = self._add_session()
+            self.tabs.setCurrentWidget(session)
+        session.connect_to(host, port, username, password, wheel_speed,
+                           server_name, save_password, share_clipboard,
+                           alt_is_command, auto_reconnect,
+                           send_alt_shortcuts, picture_quality)
 
     def disconnect(self):
         """The user asked to stop the session in front."""
@@ -1555,6 +1661,7 @@ class MainWindow(QMainWindow):
         else:
             self.showNormal()
         self.session.view.setFocus()
+        self._sync()  # the tab bar is hidden in full screen
 
     def show_about(self):
         # Built rather than using QMessageBox.about() so the Bitcoin address is
@@ -1603,13 +1710,34 @@ class MainWindow(QMainWindow):
              auto_reconnect, send_alt_shortcuts,
              picture_quality) = dialog.values()
             if host:
+                # The server's own tab if it has one, with the settings just
+                # chosen; otherwise a tab of its own.
+                existing = self._tab_for(host)
+                if existing is not None:
+                    self.tabs.setCurrentWidget(existing)
                 self.connect_to(host, port, username, password, wheel_speed,
                                 name, save_password, share_clipboard,
                                 alt_is_command, auto_reconnect,
-                                send_alt_shortcuts, picture_quality)
+                                send_alt_shortcuts, picture_quality,
+                                new_tab=existing is None)
 
-    def _on_panel_connect_requested(self, host, port, server_name):
-        """Handle connection request from sidebar panel."""
+    def _on_panel_connect_requested(self, host, port, server_name, where=""):
+        """Handle connection request from sidebar panel.
+
+        `where` is "new" or "current" tab. Without one (a double-click) it is
+        the server's own tab, if it has one, and otherwise a new one.
+        """
+        if not where:
+            existing = self._tab_for(host)
+            if existing is None:
+                where = "new"
+            else:
+                self.tabs.setCurrentWidget(existing)
+                if not existing.idle:
+                    return  # already up, or already redialling
+                where = "current"
+        new_tab = where == "new"
+
         # Find the server entry in history
         entry = None
         for hist_entry in self.history.entries():
@@ -1619,7 +1747,8 @@ class MainWindow(QMainWindow):
 
         if not entry:
             # Fallback: just use the host and port
-            self.connect_to(host, port, "", "", server_name=server_name)
+            self.connect_to(host, port, "", "", server_name=server_name,
+                            new_tab=new_tab)
             return
 
         # Use saved credentials from history
@@ -1640,7 +1769,8 @@ class MainWindow(QMainWindow):
             alt_is_command=entry.get("alt_is_command", True),
             auto_reconnect=entry["auto_reconnect"],
             send_alt_shortcuts=entry["send_alt_shortcuts"],
-            picture_quality=entry["picture_quality"]
+            picture_quality=entry["picture_quality"],
+            new_tab=new_tab
         )
 
     @staticmethod
@@ -1682,9 +1812,11 @@ class MainWindow(QMainWindow):
         dialog = ConnectDialog(history=self.history, parent=self)
         self._connect_from_dialog(dialog)
 
-    def _on_panel_disconnect_requested(self):
-        """Disconnect the active VNC session from the sidebar menu."""
-        self.disconnect()
+    def _on_panel_disconnect_requested(self, host):
+        """Disconnect every tab on a server, from the sidebar menu."""
+        for session in self.sessions():
+            if session.host == host:
+                session.disconnect()
 
     def _on_panel_refresh_requested(self):
         """Refresh the host list panel."""
@@ -1722,6 +1854,14 @@ class MainWindow(QMainWindow):
         self.host_panel.set_collapsed(not self.toggle_sidebar_action.isChecked())
 
     def closeEvent(self, event):
+        live = [session for session in self.sessions() if not session.idle]
+        if len(live) > 1 and QMessageBox.question(
+                self, "Close OpenVNCViewer",
+                f"Close all {len(live)} sessions?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No) != QMessageBox.Yes:
+            event.ignore()
+            return
         self._closing = True
         if self._update_checker is not None:
             self._update_checker.cancel()

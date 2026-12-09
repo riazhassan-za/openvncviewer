@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt  # noqa: E402
-from PySide6.QtGui import (QColor, QImage, QKeySequence, QMouseEvent,  # noqa: E402
+from PySide6.QtGui import (QImage, QKeySequence, QMouseEvent,  # noqa: E402
                            QWheelEvent)
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
@@ -707,6 +707,9 @@ class RecentServersTest(unittest.TestCase):
             def send_clipboard(self, text):
                 return True
 
+            def set_paused(self, paused):
+                pass
+
         original = ui_module.RFBClient
         ui_module.RFBClient = DummyClient
         self.addCleanup(setattr, ui_module, "RFBClient", original)
@@ -961,14 +964,18 @@ class RecentServersTest(unittest.TestCase):
 
         self.assertEqual(window.host_panel.width(), 500)
 
-    def test_sidebar_disconnect_uses_the_normal_disconnect_handler(self):
+    def test_sidebar_disconnect_ends_only_that_servers_tab(self):
         window = self.make_window()
-        calls = []
-        window.disconnect = lambda: calls.append(True)
+        window.connect_to("192.168.0.8", 5900, "someone", "pw")
+        studio = window.session
+        window.connect_to("vnc.example.com", 5901, "", "", new_tab=True)
+        other = window.session
 
-        window._on_panel_disconnect_requested()
+        window._on_panel_disconnect_requested("192.168.0.8")
 
-        self.assertEqual(calls, [True])
+        self.assertIsNone(studio.client)
+        self.assertEqual(studio.status_text, "Not connected")
+        self.assertIsNotNone(other.client)
 
     def test_the_server_name_reaches_the_window_title_and_status(self):
         window = self.make_window()
@@ -991,10 +998,10 @@ class RecentServersTest(unittest.TestCase):
                     for index in range(window.host_panel.list_widget.count())
                     if window.host_panel.list_widget.item(index).data(Qt.UserRole)["host"]
                     == "192.168.0.8")
-        self.assertEqual(item.background().color(), QColor("#d0e8ff"))
+        self.assertEqual(item.background().style(), Qt.SolidPattern)
 
         window.disconnect()
-        self.assertEqual(item.background().color(), QColor("white"))
+        self.assertEqual(item.background().style(), Qt.NoBrush)
 
     def test_disconnecting_resets_the_title_and_status(self):
         window = self.make_window()

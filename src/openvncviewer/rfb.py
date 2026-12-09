@@ -268,6 +268,12 @@ class RFBClient:
         self._running = False
         self._ready = False
         self._thread = None
+        # A session nobody can see (a tab in the background) stops asking for
+        # screen updates. RFB only sends one when asked, so this saves the
+        # whole stream, and the next request after resuming catches up.
+        self._pause_lock = threading.Lock()
+        self._paused = False
+        self._update_missed = False
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -609,11 +615,11 @@ class RFBClient:
             damage = _union(damage, x, y, w, h)
 
         if resized:
-            self.request_update(incremental=False)
+            self._request_next(incremental=False)
             return
         if damage is not None:
             self._on_damage(*damage)
-        self.request_update(incremental=True)
+        self._request_next(incremental=True)
 
     def _check_rect(self, x, y, w, h, what):
         """Reject a rectangle that does not lie wholly inside the framebuffer.
@@ -893,6 +899,30 @@ class RFBClient:
     def request_update(self, incremental=True):
         self._send(struct.pack("!BBHHHH", 3, 1 if incremental else 0,
                                0, 0, self.width, self.height))
+
+    def _request_next(self, incremental):
+        with self._pause_lock:
+            if self._paused:
+                self._update_missed = True
+                return
+        self.request_update(incremental=incremental)
+
+    def set_paused(self, paused):
+        """Stop or resume asking for screen updates. Safe from any thread.
+
+        Resuming asks for the whole screen, since the incremental changes
+        made while paused were never sent.
+        """
+        with self._pause_lock:
+            self._paused = paused
+            resume = not paused and self._update_missed
+            if resume:
+                self._update_missed = False
+        if resume and self._ready:
+            try:
+                self.request_update(incremental=False)
+            except OSError:
+                pass  # the link is going; the network thread will report it
 
     def send_pointer(self, x, y, button_mask):
         if self._ready:

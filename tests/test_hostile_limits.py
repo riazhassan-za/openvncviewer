@@ -7,6 +7,7 @@ the allocation or the read, not after.
 """
 
 import struct
+import threading
 import unittest
 import zlib
 
@@ -21,6 +22,8 @@ def client(width, height):
     instance.framebuffer = bytearray(width * height * BYTES_PER_PIXEL)
     instance._zrle = zlib.decompressobj()
     instance._running = True
+    instance._pause_lock = threading.Lock()
+    instance._paused = False
     instance._on_resize = lambda w, h: None
     instance._on_damage = lambda *a: None
     return instance
