@@ -7,6 +7,7 @@ full build would reveal it. Running the entry script as a subprocess reproduces
 that context cheaply.
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -30,6 +31,29 @@ class PackagingEntryPointTest(unittest.TestCase):
         spec = (ROOT / "packaging" / "openvncviewer.spec").read_text()
         self.assertIn('"entry.py"', spec,
                       "the spec must build from packaging/entry.py")
+
+
+class IconTest(unittest.TestCase):
+    """The icon must load, and travel with both the exe and the package."""
+
+    def test_the_icon_has_every_size_it_was_drawn_at(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication
+
+        from openvncviewer.__main__ import ICON
+
+        QApplication.instance() or QApplication([])
+        sizes = {size.width() for size in QIcon(str(ICON)).availableSizes()}
+        self.assertEqual(sizes, {16, 20, 24, 32, 40, 48, 64, 128, 256})
+
+    def test_the_build_and_the_package_both_carry_it(self):
+        spec = (ROOT / "packaging" / "openvncviewer.spec").read_text()
+        self.assertIn("icon=ICON", spec, "the exe would get no icon")
+        self.assertIn('datas=[(ICON, "openvncviewer")]', spec,
+                      "the window would get no icon in the exe")
+        pyproject = (ROOT / "pyproject.toml").read_text()
+        self.assertIn('openvncviewer = ["app.ico"]', pyproject)
 
 
 if __name__ == "__main__":

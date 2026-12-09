@@ -16,15 +16,20 @@
 """Entry point: python -m openvncviewer [--host HOST] [--port PORT] [--user USER]"""
 
 import argparse
+from pathlib import Path
 import sys
 
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from . import __version__
 from .ui import WHEEL_SPEED_DEFAULT, MainWindow, default_history_path
 
 DEFAULT_PORT = 5900
+# Drawn by tools/make-icon.ps1. Beside this file both from source and in the
+# PyInstaller build, which bundles it as data.
+ICON = Path(__file__).with_name("app.ico")
 
 
 def follow_dark_mode(app):
@@ -64,6 +69,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("OpenVNCViewer")
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(QIcon(str(ICON)))
     follow_dark_mode(app)
 
     settings = QSettings(str(default_history_path().with_name("interface.ini")),

@@ -48,5 +48,8 @@ openvncviewer = "openvncviewer.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+openvncviewer = ["app.ico"]
+
 [tool.setuptools.dynamic]
 version = { attr = "openvncviewer.__version__" }
