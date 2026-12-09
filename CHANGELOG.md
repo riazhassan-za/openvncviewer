@@ -6,6 +6,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-09
+
+### Added
+
+- **Tabs** (#46). Several servers can be open in one window, and each tab
+  runs as if it were a separate viewer, with its own connection,
+  auto-reconnect and per-server options. A drop or a redial in one tab never
+  touches another.
+  - Right-click a saved server for **Open in New Tab** or **Open in Current
+    Tab**. Double-clicking switches to the server's tab, or opens a new one;
+    the connect dialog does the same with the settings you chose.
+  - **Ctrl+Alt+PgDn / PgUp** switch tabs, also in full screen. Ctrl+Tab and
+    Ctrl+W still go to the remote. Tabs can be dragged into any order.
+  - Only the tab in front gets screen updates, the clipboard and the Alt
+    shortcuts. The others stay connected but stop asking for updates, which
+    saves bandwidth, and catch up when you switch back.
+  - A tab behind another that loses its connection for good turns red, and
+    its message waits until you look at it.
+  - Closing the window with two or more live sessions asks first. The tab
+    bar only appears once there is a second tab, so a single session looks
+    as it always has.
+- **An app icon**: a monitor with a laptop in front of it, on the window,
+  the taskbar and the exe.
+
+### Changed
+
+- **Disconnect in the sidebar** ends that server's tabs, rather than
+  whatever session is in front.
+- **The sidebar highlights every connected server**, and no longer scrolls to
+  it.
+
+### Fixed
+
+- **Sidebar rows in dark mode.** Connecting or disconnecting repainted every
+  row white, which left white text unreadable in dark mode. The highlight is
+  now a tint of the theme's colour.
+
 ## [0.19.0] - 2026-12-08
 
 ### Added
@@ -802,7 +839,8 @@ First public release.
 - The remote view read its client attribute during `__init__`, before it was
   assigned, because Qt dispatches an event from `setMouseTracking`.
 
-[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.17.1...v0.18.0
