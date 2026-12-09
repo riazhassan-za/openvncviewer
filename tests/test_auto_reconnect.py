@@ -113,14 +113,14 @@ class ReconnectTest(unittest.TestCase):
         """Connect and let the session come up, as a real one would."""
         self.connect(auto_reconnect, host)
         FakeClient.created[-1].was_connected = True
-        self.window._on_resize(REMOTE_W, REMOTE_H)
+        self.window.session._on_resize(REMOTE_W, REMOTE_H)
 
     def drop(self, reason="connection closed by server"):
         """The link goes. Fires the timer by hand rather than waiting on it."""
-        self.window._on_disconnect(reason)
-        if self.window._reconnect_timer.isActive():
-            self.window._reconnect_timer.stop()
-            self.window._retry_connection()
+        self.window.session._on_disconnect(reason)
+        if self.window.session._reconnect_timer.isActive():
+            self.window.session._reconnect_timer.stop()
+            self.window.session._retry_connection()
             return True
         return False
 
@@ -168,8 +168,8 @@ class ReconnectTest(unittest.TestCase):
             self.drop()
         # It answers this time.
         FakeClient.created[-1].was_connected = True
-        self.window._on_resize(REMOTE_W, REMOTE_H)
-        self.assertEqual(self.window._reconnect_attempt, 0,
+        self.window.session._on_resize(REMOTE_W, REMOTE_H)
+        self.assertEqual(self.window.session._reconnect_attempt, 0,
                          "a live session did not replenish the budget")
 
         for _ in range(RECONNECT_ATTEMPTS):
@@ -188,31 +188,31 @@ class ReconnectTest(unittest.TestCase):
 
     def test_disconnecting_abandons_a_reconnect_in_flight(self):
         self.establish()
-        self.window._on_disconnect("connection closed by server")
-        self.assertTrue(self.window._reconnect_timer.isActive())
+        self.window.session._on_disconnect("connection closed by server")
+        self.assertTrue(self.window.session._reconnect_timer.isActive())
 
         self.window.disconnect()
-        self.assertFalse(self.window._reconnect_timer.isActive(),
+        self.assertFalse(self.window.session._reconnect_timer.isActive(),
                          "a retry was still armed after the user stopped")
-        self.window._retry_connection()  # as a stray timer would
+        self.window.session._retry_connection()  # as a stray timer would
         self.assertEqual(len(FakeClient.created), 1, "redialled after Disconnect")
         self.assertEqual(self.window.status.text(), "Not connected")
 
     def test_closing_the_window_abandons_a_reconnect_in_flight(self):
         self.establish()
-        self.window._on_disconnect("connection closed by server")
+        self.window.session._on_disconnect("connection closed by server")
         self.window.close()
-        self.assertFalse(self.window._reconnect_timer.isActive())
+        self.assertFalse(self.window.session._reconnect_timer.isActive())
 
     def test_dialling_a_new_server_does_not_inherit_the_old_retry_count(self):
         """Otherwise a host that never answers borrows the last one's budget."""
         self.establish()
         for _ in range(RECONNECT_ATTEMPTS - 1):
             self.drop()
-        self.assertGreater(self.window._reconnect_attempt, 0)
+        self.assertGreater(self.window.session._reconnect_attempt, 0)
 
         self.connect(host="somewhere.else")
-        self.assertEqual(self.window._reconnect_attempt, 0)
+        self.assertEqual(self.window.session._reconnect_attempt, 0)
         made = len(FakeClient.created)
         self.assertFalse(self.drop("connection refused"),
                          "retried a server that never came up")
@@ -226,13 +226,13 @@ class ReconnectTest(unittest.TestCase):
         QMessageBox.warning = staticmethod(lambda *a, **k: shown.append(a))
 
         self.establish()
-        self.window._on_disconnect("connection closed by server")
+        self.window.session._on_disconnect("connection closed by server")
         self.assertEqual(shown, [], "interrupted the user mid-retry")
         self.assertIn("econnecting", self.window.status.text())
         self.assertIn(f"1 of {RECONNECT_ATTEMPTS}", self.window.status.text())
 
-        self.window._reconnect_timer.stop()
-        self.window._retry_connection()
+        self.window.session._reconnect_timer.stop()
+        self.window.session._retry_connection()
         for _ in range(RECONNECT_ATTEMPTS - 1):
             self.drop()
         self.drop()
@@ -241,18 +241,18 @@ class ReconnectTest(unittest.TestCase):
     def test_the_stale_frame_is_dropped_between_attempts(self):
         """The image wraps the framebuffer of the client that just died."""
         self.establish()
-        self.assertIsNotNone(self.window.view._image)
-        self.window._on_disconnect("connection closed by server")
-        self.assertIsNone(self.window.view._image,
+        self.assertIsNotNone(self.window.session.view._image)
+        self.window.session._on_disconnect("connection closed by server")
+        self.assertIsNone(self.window.session.view._image,
                           "a dead client's framebuffer was left on screen")
 
     def test_the_first_retry_is_quick_enough_to_go_unnoticed(self):
         """A momentary blip should be over before the user looks up."""
         self.assertLessEqual(RECONNECT_DELAYS_MS[0], 500)
         self.establish()
-        self.window._on_disconnect("connection closed by server")
-        self.assertTrue(self.window._reconnect_timer.isSingleShot())
-        self.assertEqual(self.window._reconnect_timer.interval(),
+        self.window.session._on_disconnect("connection closed by server")
+        self.assertTrue(self.window.session._reconnect_timer.isSingleShot())
+        self.assertEqual(self.window.session._reconnect_timer.interval(),
                          RECONNECT_DELAYS_MS[0])
 
     def test_the_wait_backs_off_and_is_capped(self):
@@ -263,10 +263,10 @@ class ReconnectTest(unittest.TestCase):
 
         self.establish()
         for expected in RECONNECT_DELAYS_MS:
-            self.window._on_disconnect("connection closed by server")
-            self.assertEqual(self.window._reconnect_timer.interval(), expected)
-            self.window._reconnect_timer.stop()
-            self.window._retry_connection()
+            self.window.session._on_disconnect("connection closed by server")
+            self.assertEqual(self.window.session._reconnect_timer.interval(), expected)
+            self.window.session._reconnect_timer.stop()
+            self.window.session._retry_connection()
 
     def test_the_window_outlasts_a_real_outage(self):
         """TCP needs ~15s just to notice; a minute of retrying after that is
@@ -281,9 +281,9 @@ class ReconnectTest(unittest.TestCase):
     def test_the_dial_itself_says_it_is_a_reconnect(self):
         """"Connecting to ..." is true but reads as a session you started."""
         self.establish()
-        self.window._on_disconnect("connection closed by server")
-        self.window._reconnect_timer.stop()
-        self.window._retry_connection()
+        self.window.session._on_disconnect("connection closed by server")
+        self.window.session._reconnect_timer.stop()
+        self.window.session._retry_connection()
 
         text = self.window.status.text()
         self.assertTrue(text.startswith("Reconnecting to"), text)
@@ -293,9 +293,9 @@ class ReconnectTest(unittest.TestCase):
     def test_the_attempt_number_climbs_across_the_dials(self):
         self.establish()
         for expected in range(1, 4):
-            self.window._on_disconnect("connection closed by server")
-            self.window._reconnect_timer.stop()
-            self.window._retry_connection()
+            self.window.session._on_disconnect("connection closed by server")
+            self.window.session._reconnect_timer.stop()
+            self.window.session._retry_connection()
             self.assertIn(f"attempt {expected} of {RECONNECT_ATTEMPTS}",
                           self.window.status.text())
 
@@ -309,7 +309,7 @@ class ReconnectTest(unittest.TestCase):
         self.establish()
         for _ in range(len(RECONNECT_DELAYS_MS) - 1):
             self.drop()
-        self.window._on_disconnect("connection closed by server")
+        self.window.session._on_disconnect("connection closed by server")
         self.assertIn("15s", self.window.status.text())
 
 
@@ -358,7 +358,7 @@ class PersistenceTest(unittest.TestCase):
         self.addCleanup(window.close)
 
         window.connect_to(HOST, PORT, "amy", "secret", auto_reconnect=False)
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertFalse(self.history.find(HOST)["auto_reconnect"])
 
 

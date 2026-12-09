@@ -355,8 +355,8 @@ class FullScreenTest(unittest.TestCase):
 
     def make_window(self):
         window = MainWindow()
-        window.view.attach(StubClient(REMOTE_W, REMOTE_H))
-        window.view.on_resize(REMOTE_W, REMOTE_H)
+        window.session.view.attach(StubClient(REMOTE_W, REMOTE_H))
+        window.session.view.on_resize(REMOTE_W, REMOTE_H)
         return window
 
     def test_chrome_is_hidden_and_restored(self):
@@ -405,13 +405,13 @@ class FullScreenTest(unittest.TestCase):
         window = self.make_window()
         window.show()
         sent = []
-        window.view._client.send_key = lambda keysym, down: sent.append(
+        window.session.view._client.send_key = lambda keysym, down: sent.append(
             (keysym, down))
-        window.view._pressed[Qt.Key_Shift] = 0xFFE1
+        window.session.view._pressed[Qt.Key_Shift] = 0xFFE1
 
         window.fullscreen_action.setChecked(True)
         self.assertIn((0xFFE1, False), sent)
-        self.assertEqual(window.view._pressed, {})
+        self.assertEqual(window.session.view._pressed, {})
         window.close()
 
 
@@ -584,7 +584,7 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("new.host", 5900, "user", "hunter2",
                           WHEEL_SPEED_DEFAULT, "Fresh", save_password=True)
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
 
         entry = self.history.find("new.host")
         self.assertTrue(entry["password"], "nothing was saved")
@@ -597,7 +597,7 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("new.host", 5900, "user", "hunter2",
                           WHEEL_SPEED_DEFAULT, "Fresh", save_password=False)
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
 
         self.assertEqual(self.history.find("new.host")["password"], "")
         self.assertNotIn("hunter2",
@@ -609,12 +609,12 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("new.host", 5900, "user", "hunter2",
                           WHEEL_SPEED_DEFAULT, "Fresh", save_password=True)
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertTrue(self.history.find("new.host")["password"])
 
         window.connect_to("new.host", 5900, "user", "hunter2",
                           WHEEL_SPEED_DEFAULT, "Fresh", save_password=False)
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertEqual(self.history.find("new.host")["password"], "",
                          "unticking did not forget the stored password")
 
@@ -723,7 +723,7 @@ class RecentServersTest(unittest.TestCase):
         self.assertIsNone(self.history.find("new.host"),
                           "remembered before the session came up")
 
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         entry = self.history.find("new.host")
         self.assertIsNotNone(entry, "not remembered after connecting")
         self.assertEqual(entry["name"], "Fresh")
@@ -737,7 +737,7 @@ class RecentServersTest(unittest.TestCase):
         self.addCleanup(setattr, QMessageBox, "warning", original)
 
         window.connect_to("bad.host", 5900, "", "", WHEEL_SPEED_DEFAULT, "Nope")
-        window._on_disconnect("connection refused")
+        window.session._on_disconnect("connection refused")
         self.assertIsNone(self.history.find("bad.host"))
 
     def test_sidebar_connection_decrypts_the_saved_password(self):
@@ -869,7 +869,7 @@ class RecentServersTest(unittest.TestCase):
         window.host_panel.refresh_list()
 
         window.connect_to("new.host", 5900, "", "")
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
 
         self.assertIn("new.host", self.sidebar_hosts(window))
 
@@ -974,7 +974,7 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("192.168.0.8", 5900, "someone", "pw",
                           WHEEL_SPEED_DEFAULT, "Studio Mac")
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertIn("Studio Mac", window.windowTitle())
         self.assertIn("Studio Mac", window.status.text())
 
@@ -985,7 +985,7 @@ class RecentServersTest(unittest.TestCase):
 
         window.connect_to("192.168.0.8", 5900, "someone", "pw",
                           WHEEL_SPEED_DEFAULT, "Studio Mac")
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
 
         item = next(window.host_panel.list_widget.item(index)
                     for index in range(window.host_panel.list_widget.count())
@@ -1000,13 +1000,13 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("192.168.0.8", 5900, "someone", "pw",
                           WHEEL_SPEED_DEFAULT, "Studio Mac")
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertIn("Studio Mac", window.windowTitle())
 
         window.disconnect()
         self.assertEqual(window.windowTitle(), "OpenVNCViewer")
         self.assertEqual(window.status.text(), "Not connected")
-        self.assertIsNone(window.view._image, "viewport still holds a frame")
+        self.assertIsNone(window.session.view._image, "viewport still holds a frame")
 
     def test_a_dropped_session_also_resets_the_title(self):
         original = QMessageBox.warning
@@ -1016,18 +1016,18 @@ class RecentServersTest(unittest.TestCase):
         window = self.make_window()
         window.connect_to("192.168.0.8", 5900, "someone", "pw",
                           WHEEL_SPEED_DEFAULT, "Studio Mac")
-        window._on_resize(REMOTE_W, REMOTE_H)
-        window._on_disconnect("connection closed by server")
+        window.session._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_disconnect("connection closed by server")
 
         self.assertEqual(window.windowTitle(), "OpenVNCViewer")
         self.assertIn("Disconnected", window.status.text())
-        self.assertIsNone(window.view._image)
+        self.assertIsNone(window.session.view._image)
 
     def test_an_unnamed_server_falls_back_to_the_desktop_name(self):
         window = self.make_window()
         window.connect_to("vnc.example.com", 5901, "", "", WHEEL_SPEED_DEFAULT,
                           "")
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertIn("Stub desktop", window.windowTitle())
 
 

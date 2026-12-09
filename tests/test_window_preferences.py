@@ -122,5 +122,5 @@ class WindowPreferencesTest(unittest.TestCase):
                 window = self.window()
                 self.assertTrue(window.host_panel.body.isVisible())
                 self.assertGreaterEqual(window.host_panel.width(), 200)
-                self.assertGreater(window.view.width(), 0)
+                self.assertGreater(window.session.view.width(), 0)
                 window.close()

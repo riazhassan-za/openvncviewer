@@ -134,7 +134,7 @@ class WindowWiringTest(unittest.TestCase):
         self.window.connect_to("mac.local", 5900, "amy", "pw")
         self.window.show()
         self.window.activateWindow()
-        self.window.view.setFocus()
+        self.window.session.view.setFocus()
         QApplication.processEvents()
         self.assertTrue(self.window._remote_has_keyboard())
 
@@ -145,12 +145,12 @@ class WindowWiringTest(unittest.TestCase):
     def test_taken_keys_go_to_the_session(self):
         self.window.connect_to("mac.local", 5900, "amy", "pw")
         self.window._send_system_key(0xFF09, True)
-        self.assertEqual(self.window.client.keys, [(0xFF09, True)])
+        self.assertEqual(self.window.session.client.keys, [(0xFF09, True)])
 
     def test_the_setting_is_remembered_per_server(self):
         self.window.connect_to("mac.local", 5900, "amy", "pw",
                                send_alt_shortcuts=False)
-        self.window._on_resize(200, 120)
+        self.window.session._on_resize(200, 120)
         self.assertFalse(self.history.find("mac.local")["send_alt_shortcuts"])
 
     def test_the_sidebar_connects_with_the_saved_setting(self):
