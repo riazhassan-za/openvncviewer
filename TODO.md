@@ -405,8 +405,8 @@ claiming any change here is an improvement.
 
 - [x] README covering setup, running, scaling behaviour, the ARD login, and
   building the executable.
-- [x] Screenshots in the README: a scaled session, the connect dialog, and the
-  other clients that were tried first.
+- [x] Screenshots in the README: sessions open in tabs, a scaled session, the
+  connect dialog, and the other clients that were tried first.
 - [ ] No animated demo showing the window actually being resized, which is the
   one thing a still cannot convey.
 - [ ] No troubleshooting guide (what "connection closed by server" means, what

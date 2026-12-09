@@ -1,4 +1,4 @@
-# OpenVNCViewer - a VNC viewer for macOS Screen Sharing with window scaling.
+# OpenVNCViewer - multi-tab VNC viewer for macOS Screen Sharing and VNC servers.
 # Copyright (C) 2026 The OpenVNCViewer contributors
 #
 # This program is free software: you can redistribute it and/or modify it
@@ -13,7 +13,7 @@
 #
 # You should have received a copy of the GNU General Public License along
 # with this program. If not, see <https://www.gnu.org/licenses/>.
-"""A VNC viewer for macOS Screen Sharing that scales to the client window."""
+"""A multi-tab VNC viewer for macOS Screen Sharing and standard VNC servers."""
 
 __version__ = "0.20.0"
 __all__ = ["__version__"]
