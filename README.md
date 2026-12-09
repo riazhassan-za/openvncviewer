@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="OpenVNCViewer icon" width="128">
+
 # OpenVNCViewer for Windows
 
 **A VNC viewer for 64-bit Windows, with support for macOS Screen Sharing and
@@ -202,14 +204,16 @@ corrupt file.
 ### Saved servers sidebar
 
 A left sidebar lists servers you have connected to. **Double-click** an entry
-to reconnect with its saved credentials, or right-click it for **Connect**,
-**Disconnect**, **Edit**, **Delete**, and **Properties**. **Disconnect** stops
-the current session.
+to connect with its saved credentials: it switches to the server's
+[tab](#tabs) if it has one, and opens a new tab if not. Right-click it for
+**Open in New Tab**, **Open in Current Tab**, **Disconnect**, **Edit**,
+**Delete**, and **Properties**. **Disconnect** ends that server's tabs.
 
 **+ New** opens a blank connection dialog. **Edit** opens the same full dialog
 with the selected server's host, port, credentials, and options filled in.
-Pressing **Connect** uses those settings; the list updates after a successful
-connection. The sidebar highlights the active server.
+Pressing **Connect** uses those settings, in the server's own tab if it has
+one and a new tab otherwise; the list updates after a successful connection.
+The sidebar highlights every server with a session up.
 
 Servers are listed alphabetically by the name shown; tick **Sort by last
 used** to put the most recent first. The sidebar opens at a fifth of the
@@ -242,6 +246,35 @@ The plaintext password never reaches `servers.json`, and the module that writes
 that file cannot decrypt anything — it only stores an opaque token. On a
 platform without DPAPI the option is **disabled** rather than falling back to a
 key kept next to the ciphertext, which would be obfuscation, not encryption.
+
+## Tabs
+
+Each server can have a tab of its own in one window, and each tab runs as if it
+were a separate viewer: its own connection, its own
+[auto-reconnect](#auto-reconnect), its own per-server options. A drop or a
+redial in one tab never touches another.
+
+- **Opening:** **File → Connect**, **+ New** and double-clicking a saved server
+  open a new tab, or the server's existing one. Right-click a saved server for
+  **Open in New Tab** (which also allows a second tab on the same server) or
+  **Open in Current Tab** (which replaces that tab's session). An empty
+  "Not connected" tab in front is used rather than left behind.
+- **Switching:** click a tab, or **Ctrl+Alt+PgDn** / **Ctrl+Alt+PgUp** (also
+  **View → Next Tab / Previous Tab**), which work in full screen too. Ctrl+Tab
+  and Ctrl+W stay with the remote, where Mac and Windows apps both use them.
+  Drag a tab to reorder.
+- **The tab in front** is the only one that gets screen updates, the
+  [clipboard](#clipboard) and the [Alt shortcuts](#alt-shortcuts). The others
+  stay connected but stop asking the server for updates, which saves
+  bandwidth; switching back asks for the whole screen again.
+- **A tab behind another that loses its connection for good** turns red with
+  a warning icon, and its message is shown when you switch to it rather than
+  interrupting the tab you are looking at.
+- **Closing:** each tab has a close button. Closing the last tab leaves an
+  empty one, and closing the window with two or more live sessions asks first.
+
+The tab bar only appears once there is a second tab, so a single session looks
+exactly as it always has, and it is hidden in full screen.
 
 ## Clipboard
 
@@ -310,8 +343,8 @@ desktop is drawn larger.
 Two things worth knowing:
 
 - **F11 is reserved by the viewer** and is therefore not forwarded to the Mac.
-  It is the only key treated this way — every other key, Alt included, is
-  claimed for the remote rather than left to open a menu.
+  So are **Ctrl+Alt+PgUp/PgDn**, which [switch tabs](#tabs). Every other key,
+  Alt included, is claimed for the remote rather than left to open a menu.
 - **Alt+Tab and the other Alt shortcuts go to the remote** while it has focus
   — see [Alt shortcuts](#alt-shortcuts). The Windows key and Ctrl+Alt+Del
   still stay with Windows, even in full screen.
@@ -330,7 +363,8 @@ so Alt+C and Alt+V copy and paste on the remote Mac. Two reasons:
 With it on, the Windows key sends Option. **Untick it for a non-Apple server**,
 where Alt should stay Alt.
 
-While connected the viewer claims every keystroke except F11, so Alt reaches
+While connected the viewer claims every keystroke except F11 and
+Ctrl+Alt+PgUp/PgDn, so Alt reaches
 the remote instead of opening the local menu bar. The menus remain available
 with the mouse.
 
@@ -547,6 +581,7 @@ per-run Python loop rather than per-pixel work. See [TODO.md](TODO.md) §4.
 | `tests/test_protocol.py` | Fake macOS server: auth + every encoding path |
 | `tests/test_scaling.py` | Scaling geometry, pointer mapping, painting |
 | `packaging/openvncviewer.spec` | PyInstaller build definition |
+| `tools/make-icon.ps1` | Draws `src/openvncviewer/app.ico` and `assets/icon.png` |
 | `benchmarks/` | Decoder and paint-path benchmarks |
 | `screenshots/` | Images used by this README |
 

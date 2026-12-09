@@ -16,7 +16,7 @@
 """Left sidebar panel with saved VNC server bookmarks."""
 
 from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QIcon, QColor
+from PySide6.QtGui import QBrush, QIcon, QPalette
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
     QPushButton, QLabel, QMessageBox, QMenu, QCheckBox
@@ -29,11 +29,13 @@ QWIDGETSIZE_MAX = (1 << 24) - 1
 class HostListPanel(QWidget):
     """Left sidebar panel showing saved VNC servers for quick access."""
 
-    # Signal emitted when user wants to connect to a server
-    connect_requested = Signal(str, int, str)  # host, port, server_name
+    # Signal emitted when user wants to connect to a server: host, port,
+    # server_name, and where - "new" or "current" tab, or "" to switch to
+    # the server's tab if it has one and open a new one if not.
+    connect_requested = Signal(str, int, str, str)
     add_requested = Signal()
     edit_requested = Signal(str, int)  # host, port
-    disconnect_requested = Signal()
+    disconnect_requested = Signal(str)  # host
     refresh_requested = Signal()
     collapsed_changed = Signal(bool)
 
@@ -46,6 +48,8 @@ class HostListPanel(QWidget):
         """
         super().__init__(parent)
         self.history = history
+        # Hosts with a session up, highlighted; kept across refresh_list.
+        self._connected_hosts = set()
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -177,6 +181,7 @@ class HostListPanel(QWidget):
 
             self.list_widget.addItem(item)
 
+        self.set_connected_hosts(self._connected_hosts)
         count = len(entries)
         self.status_label.setText(f"{count} server{'s' if count != 1 else ''} saved")
         self.edit_btn.setEnabled(True)
@@ -214,14 +219,15 @@ class HostListPanel(QWidget):
 
         return display
 
-    def _on_item_double_clicked(self, item):
+    def _on_item_double_clicked(self, item, where=""):
         """Connect to server when item is double-clicked."""
         entry = item.data(Qt.UserRole)
         if entry:
             self.connect_requested.emit(
                 entry["host"],
                 entry["port"],
-                entry.get("name", "").strip()
+                entry.get("name", "").strip(),
+                where
             )
 
     def _show_context_menu(self, position):
@@ -232,13 +238,22 @@ class HostListPanel(QWidget):
 
         menu = QMenu(self)
 
-        connect_action = menu.addAction("Connect")
-        connect_action.triggered.connect(
-            lambda: self._on_item_double_clicked(item)
+        new_tab_action = menu.addAction("Open in New Tab")
+        new_tab_action.triggered.connect(
+            lambda: self._on_item_double_clicked(item, "new")
         )
 
+        current_tab_action = menu.addAction("Open in Current Tab")
+        current_tab_action.triggered.connect(
+            lambda: self._on_item_double_clicked(item, "current")
+        )
+
+        host = item.data(Qt.UserRole)["host"]
         disconnect_action = menu.addAction("Disconnect")
-        disconnect_action.triggered.connect(self.disconnect_requested.emit)
+        disconnect_action.setEnabled(host in self._connected_hosts)
+        disconnect_action.triggered.connect(
+            lambda: self.disconnect_requested.emit(host)
+        )
 
         menu.addSeparator()
 
@@ -332,21 +347,17 @@ Auto-reconnect: {entry.get('auto_reconnect', False)}
             return item.data(Qt.UserRole)
         return None
 
-    def set_connected_state(self, host):
-        """Highlight connected server."""
+    def set_connected_hosts(self, hosts):
+        """Highlight every server with a session up, in any tab."""
+        self._connected_hosts = set(hosts)
+        # A tint of the theme's selection colour, so it reads in dark mode as
+        # well as light. A fixed light colour left white text unreadable.
+        tint = self.list_widget.palette().color(QPalette.Highlight)
+        tint.setAlpha(70)
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
             entry = item.data(Qt.UserRole)
-            if entry and entry["host"] == host:
-                # Highlight connected item
-                item.setBackground(QColor("#d0e8ff"))
-                self.list_widget.scrollToItem(item)
+            if entry and entry["host"] in self._connected_hosts:
+                item.setBackground(tint)
             else:
-                # Reset other items
-                item.setBackground(QColor("white"))
-
-    def set_disconnected_state(self):
-        """Clear connection highlighting."""
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            item.setBackground(QColor("white"))
+                item.setBackground(QBrush())

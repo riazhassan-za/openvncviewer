@@ -48,7 +48,7 @@ class SessionEventsTest(unittest.TestCase):
 
     def connect(self, host):
         self.window.connect_to(host, 5900, "", "", share_clipboard=True)
-        return self.window.client
+        return self.window.session.client
 
     def queue(self, client, callback, *args):
         # Emitting off the GUI thread exercises Qt's real queued delivery.
@@ -62,7 +62,7 @@ class SessionEventsTest(unittest.TestCase):
         self.queue(old, "on_disconnect", "old session ended")
         replacement = self.connect("new.example")
         self.app.processEvents()
-        self.assertIs(self.window.client, replacement)
+        self.assertIs(self.window.session.client, replacement)
         self.assertFalse(replacement.stopped)
         self.assertIn("Connecting to new.example", self.window.status.text())
 
@@ -94,5 +94,5 @@ class SessionEventsTest(unittest.TestCase):
         self.window.disconnect()
         self.app.processEvents()
         self.clipboard.setText.assert_not_called()
-        self.assertIsNone(self.window.client)
+        self.assertIsNone(self.window.session.client)
         self.assertEqual(self.window.status.text(), "Not connected")

@@ -47,7 +47,7 @@ class RevocationTest(unittest.TestCase):
         self.window.history = ServerHistory(self.path)
         # A real connect would open a socket and start a thread; neither is
         # needed to exercise what connect_to persists.
-        self.window.client = None
+        self.window.session.client = None
         self.started = []
 
         class Stub:
@@ -81,7 +81,7 @@ class RevocationTest(unittest.TestCase):
 
         self.window.connect_to(HOST, PORT, "amy", "secret", save_password=False)
         # No _on_resize: the session never came up.
-        self.window._on_disconnect("connection refused")
+        self.window.session._on_disconnect("connection refused")
 
         self.assertEqual(self.saved_token(), "",
                          "the revoked password survived a failed connection")
@@ -91,7 +91,7 @@ class RevocationTest(unittest.TestCase):
         self.window.history.remember(HOST, PORT, "amy", "Work", "old-token")
         self.window.connect_to(HOST, PORT, "amy", "secret", server_name="Work",
                                save_password=False)
-        self.window._on_disconnect("connection refused")
+        self.window.session._on_disconnect("connection refused")
 
         entry = self.window.history.find(HOST)
         self.assertIsNotNone(entry, "the server was dropped from history")
@@ -101,7 +101,7 @@ class RevocationTest(unittest.TestCase):
     def test_an_unknown_host_is_not_recorded_by_an_unticked_box(self):
         """Revocation must not become a back door for remembering typos."""
         self.window.connect_to("never-seen", PORT, "", "", save_password=False)
-        self.window._on_disconnect("no route to host")
+        self.window.session._on_disconnect("no route to host")
         self.assertEqual(self.window.history.hosts(), [])
 
     def test_ticking_still_defers_the_save_until_the_session_is_up(self):
@@ -109,7 +109,7 @@ class RevocationTest(unittest.TestCase):
         self.window.connect_to(HOST, PORT, "amy", "secret", save_password=True)
         self.assertEqual(self.window.history.hosts(), [],
                          "a host was recorded before connecting")
-        self.window._on_disconnect("connection refused")
+        self.window.session._on_disconnect("connection refused")
         self.assertEqual(self.window.history.hosts(), [])
 
 

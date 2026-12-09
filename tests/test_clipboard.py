@@ -144,14 +144,14 @@ class ClipboardLoopTest(unittest.TestCase):
         window = MainWindow()
         self.addCleanup(window.close)
         sent = []
-        window.client = self.stub_for(sent)
-        window.view.attach(window.client)
-        window.share_clipboard = True
+        window.session.client = self.stub_for(sent)
+        window.session.view.attach(window.session.client)
+        window.session.share_clipboard = True
         return window, sent
 
     def test_text_from_the_server_is_not_echoed_back(self):
         window, sent = self.make_window()
-        window._on_remote_clipboard("from the mac")
+        window.session._on_remote_clipboard("from the mac")
         QApplication.clipboard().text()  # the local change signal has fired
         window._on_local_clipboard()
         self.assertEqual(sent, [], "server text bounced straight back")
@@ -165,7 +165,7 @@ class ClipboardLoopTest(unittest.TestCase):
 
     def test_nothing_is_sent_when_sharing_is_off(self):
         window, sent = self.make_window()
-        window.share_clipboard = False
+        window.session.share_clipboard = False
         QApplication.clipboard().setText("private")
         window._on_local_clipboard()
         self.assertEqual(sent, [])
@@ -173,22 +173,22 @@ class ClipboardLoopTest(unittest.TestCase):
     def test_nothing_is_received_when_sharing_is_off(self):
         window, _ = self.make_window()
         QApplication.clipboard().setText("local text")
-        window.share_clipboard = False
-        window._on_remote_clipboard("remote text")
+        window.session.share_clipboard = False
+        window.session._on_remote_clipboard("remote text")
         self.assertEqual(QApplication.clipboard().text(), "local text")
 
     def test_text_copied_before_connecting_is_sent_once_the_session_is_up(self):
         """Copy on Windows, then connect: the remote must still get it."""
         window, sent = self.make_window()
-        window.client = None
+        window.session.client = None
         QApplication.clipboard().setText("copied before connecting")
         window._on_local_clipboard()          # no session yet, goes nowhere
         self.assertEqual(sent, [])
 
-        window.client = self.stub_for(sent)   # session comes up
-        window._clipboard_echo = None
-        window._clipboard_primed = False
-        window._on_resize(REMOTE_W, REMOTE_H)
+        window.session.client = self.stub_for(sent)   # session comes up
+        window.session._clipboard_echo = None
+        window.session._clipboard_primed = False
+        window.session._on_resize(REMOTE_W, REMOTE_H)
         self.assertEqual(sent, ["copied before connecting"],
                          "clipboard was never offered to the new session")
 
@@ -203,19 +203,19 @@ class ClipboardLoopTest(unittest.TestCase):
             def stop(self):
                 pass
 
-        window.client = NotReady()
+        window.session.client = NotReady()
         QApplication.clipboard().setText("during handshake")
         window._on_local_clipboard()
-        self.assertIsNone(window._clipboard_echo,
+        self.assertIsNone(window.session._clipboard_echo,
                           "text that never left was recorded as sent")
 
-        window.client = self.stub_for(sent)
+        window.session.client = self.stub_for(sent)
         window._on_local_clipboard()
         self.assertEqual(sent, ["during handshake"], "the retry never happened")
 
     def test_nothing_is_sent_without_a_session(self):
         window, sent = self.make_window()
-        window.client = None
+        window.session.client = None
         QApplication.clipboard().setText("no session")
         window._on_local_clipboard()
         self.assertEqual(sent, [])

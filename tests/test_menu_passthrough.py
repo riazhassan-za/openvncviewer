@@ -61,17 +61,17 @@ class MenuPassthroughTest(unittest.TestCase):
         window = MainWindow()
         self.addCleanup(window.close)
         client = Stub()
-        window.client = client
-        window.view.attach(client)
+        window.session.client = client
+        window.session.view.attach(client)
         window._set_menu_mnemonics(False)
         window.show()
-        window.view.setFocus()
+        window.session.view.setFocus()
         QTest.qWaitForWindowExposed(window)
         self.app.processEvents()
         return window, client
 
     def press(self, window, key, modifier=Qt.AltModifier):
-        QTest.keyClick(window.view, key, modifier)
+        QTest.keyClick(window.session.view, key, modifier)
         self.app.processEvents()
 
     def active_menu(self, window):

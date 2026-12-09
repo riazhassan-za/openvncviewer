@@ -20,15 +20,15 @@ from pathlib import Path
 from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QObject,
                             QPoint, QRect, QRectF, QSize, QStandardPaths, Qt,
                             QTimer, QUrl, Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QImage, QImageReader,
-                           QKeySequence, QPainter, QPixmap)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage,
+                           QImageReader, QKeySequence, QPainter, QPixmap)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QFormLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QMessageBox, QProgressDialog,
                                QPushButton, QSlider,
                                QSpinBox, QVBoxLayout, QWidget, QTextEdit, QRadioButton,
-                               QButtonGroup, QSplitter)
+                               QButtonGroup, QSplitter, QStyle, QTabWidget)
 
 from . import __version__, secretstore
 from .history import PICTURE_QUALITIES, ServerHistory
@@ -76,6 +76,16 @@ def decode_jpeg(data, width, height):
     if image.isNull():
         raise RFBError(f"undecodable Tight JPEG ({reader.errorString()})")
     return bytes(image.convertToFormat(QImage.Format_RGB32).constBits())
+
+
+# Ctrl+Alt+PgUp/PgDn switch tabs, as in Remote Desktop clients. Ctrl+Tab and
+# Ctrl+W are left to the remote, where Mac and Windows apps both use them.
+TAB_SWITCH_MODIFIERS = Qt.ControlModifier | Qt.AltModifier
+
+
+def _is_tab_switch(event):
+    return (event.key() in (Qt.Key_PageUp, Qt.Key_PageDown)
+            and event.modifiers() & TAB_SWITCH_MODIFIERS == TAB_SWITCH_MODIFIERS)
 
 
 # Qt key -> X11 keysym. Meta maps to Super_L, which macOS treats as Command.
@@ -404,9 +414,9 @@ class RemoteView(QWidget):
         # Claim the key before Qt decides it is a shortcut. Without this Alt
         # opens the menu bar and never reaches the remote at all, and Alt+F is
         # eaten as a menu mnemonic. F11 stays ours, or full screen would be a
-        # one-way door with no way back.
+        # one-way door with no way back, and so do the tab-switching keys.
         if (self._client and event.type() == QEvent.Type.ShortcutOverride
-                and event.key() != Qt.Key_F11):
+                and event.key() != Qt.Key_F11 and not _is_tab_switch(event)):
             event.accept()
             return True
 
@@ -951,6 +961,318 @@ class TextInputDialog(QDialog):
         self.accept()
 
 
+class Session(QWidget):
+    """One remote desktop: its connection, its view and its reconnect state.
+
+    A tab holds one, and it runs as if it were a viewer of its own - a drop,
+    a redial or a setting in one never touches another. What a process has
+    only one of (the window, the keyboard hook, the Windows clipboard, the
+    saved servers) stays with MainWindow, which hears about changes here
+    through these signals.
+    """
+
+    changed = Signal()  # status, label or whether there is a client
+    # ServerHistory.remember's positional and keyword arguments, sent once the
+    # session first comes up: the list is of servers connected to.
+    remember = Signal(object, object)
+    failed = Signal(str)  # the session is over for good, and why
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.view = RemoteView()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.view)
+
+        self.client = None
+        self._client_token = None
+        self._pending_history = None
+        self.server_name = ""
+        # What the window shows for this session: the status bar text, and the
+        # name for the title, which stays empty until the session is up.
+        self.status_text = "Not connected"
+        self.label = ""
+        self.connected = False
+        self.send_alt_shortcuts = False
+        # In front, it gets screen updates and the clipboard; the window sets
+        # this. A drop that ran out of retries behind another tab waits here
+        # to be reported until this one is looked at.
+        self.active = False
+        self.unseen_failure = ""
+        self.signals = ClientSignals()
+        self.signals.resized.connect(self._session_resized)
+        self.signals.damaged.connect(self._session_damaged)
+        self.signals.disconnected.connect(self._session_disconnected)
+        self.signals.clipboard.connect(self._session_clipboard)
+
+        self.share_clipboard = True
+        # Auto-reconnect state. `_session` holds the arguments to replay, and
+        # doubles as the "there is a session to go back to" flag; it is set
+        # when connecting and cleared only when the user stops.
+        self.auto_reconnect = False
+        self._session = None
+        self._reconnect_attempt = 0
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        # The interval is set per attempt, from RECONNECT_DELAYS_MS.
+        self._reconnect_timer.timeout.connect(self._retry_connection)
+
+        self._clipboard_primed = False
+        # Text we put on the clipboard ourselves, or last sent. Without this
+        # the server's text lands locally, fires dataChanged, and goes straight
+        # back - an endless round trip on every copy.
+        self._clipboard_echo = None
+
+    @property
+    def host(self):
+        """The server this session is for, or is redialling."""
+        return self._session["host"] if self._session else ""
+
+    @property
+    def idle(self):
+        """Nothing up and nothing being redialled: free for a new connection."""
+        return self.client is None and not self._reconnect_timer.isActive()
+
+    def set_active(self, active):
+        """Bring this session to the front, or send it behind another.
+
+        Behind, it stays connected but stops asking for screen updates, and it
+        neither sends nor receives the clipboard. Back in front it catches up
+        on the screen, and is offered whatever was copied meanwhile.
+        """
+        self.active = active
+        if self.client is not None:
+            self.client.set_paused(not active)
+        if active:
+            self._on_local_clipboard()
+
+    def _set_status(self, text):
+        self.status_text = text
+        self.changed.emit()
+
+    def connect_to(self, host, port, username, password,
+                   wheel_speed=WHEEL_SPEED_DEFAULT, server_name="",
+                   save_password=False, share_clipboard=True,
+                   alt_is_command=True, auto_reconnect=False,
+                   send_alt_shortcuts=True, picture_quality="high"):
+        # Not `disconnect`: that is the user saying stop, and it abandons the
+        # retry sequence. Dialling somewhere new only ends the current session.
+        self._reconnect_timer.stop()
+        # Any session begun from here is a fresh one with a full retry budget.
+        # _retry_connection is the sole exception and puts the count back.
+        self._reconnect_attempt = 0
+        self._teardown()
+        self.share_clipboard = share_clipboard
+        self.auto_reconnect = auto_reconnect
+        # Everything needed to dial this server again without asking. The
+        # password is held for the life of the session either way - RFBClient
+        # keeps its own copy - so this adds no exposure that was not there.
+        self._session = {
+            "host": host, "port": port, "username": username,
+            "password": password, "wheel_speed": wheel_speed,
+            "server_name": server_name, "save_password": save_password,
+            "share_clipboard": share_clipboard,
+            "alt_is_command": alt_is_command,
+            "auto_reconnect": auto_reconnect,
+            "send_alt_shortcuts": send_alt_shortcuts,
+            "picture_quality": picture_quality,
+        }
+        self.view.alt_is_command = alt_is_command
+        # The window installs the keyboard hook for this while the session is
+        # in front, and removes it once there is no session behind it.
+        self.send_alt_shortcuts = send_alt_shortcuts
+        # A fresh session has seen none of our clipboard yet, so forget what we
+        # told the last one and offer the current contents once it is up.
+        self._clipboard_echo = None
+        self._clipboard_primed = False
+        self.unseen_failure = ""
+        self.view.wheel_speed = wheel_speed
+        # Encrypt now, while the password is still in hand. An empty token
+        # means "forget whatever was saved for this server".
+        token = secretstore.encrypt(password) if save_password else None
+        # Held until the session actually comes up: the list is of servers
+        # connected to, not of hosts typed.
+        self._pending_history = ((host, port, username, server_name,
+                                  token or ""),
+                                 {"wheel_speed": wheel_speed,
+                                  "share_clipboard": share_clipboard,
+                                  "alt_is_command": alt_is_command,
+                                  "auto_reconnect": auto_reconnect,
+                                  "send_alt_shortcuts": send_alt_shortcuts,
+                                  "picture_quality": picture_quality})
+        self.server_name = server_name
+        jpeg_quality = JPEG_QUALITY[picture_quality]
+        # A build missing Qt's JPEG plugin must not ask for what it cannot show.
+        if b"jpeg" not in [bytes(f) for f in QImageReader.supportedImageFormats()]:
+            jpeg_quality = None
+        token = self._client_token = object()
+        self.client = RFBClient(
+            host, port, username, password,
+            on_resize=lambda w, h: self.signals.resized.emit(token, w, h),
+            on_damage=lambda *bounds: self.signals.damaged.emit(token, *bounds),
+            on_disconnect=lambda reason: self.signals.disconnected.emit(token, reason),
+            on_clipboard=lambda text: self.signals.clipboard.emit(token, text),
+            jpeg_quality=jpeg_quality, decode_jpeg=decode_jpeg,
+        )
+        self.view.attach(self.client)
+        if self.active:
+            self.view.setFocus()
+        else:
+            # A redial behind another tab: it must not take the keyboard from
+            # the tab in front, nor ask for screens nobody can see.
+            self.client.set_paused(True)
+        self._set_status(f"Connecting to {host}:{port}...")
+        self.client.start()
+
+    def _teardown(self):
+        """End the live session, leaving the reconnect sequence alone.
+
+        Split from `disconnect` because a silent redial has to do all of this
+        between attempts - the framebuffer belongs to the client that just
+        died, and the view holds a pointer into it - without that counting as
+        the user giving up.
+        """
+        # stop() silences future callbacks, but cannot retract signals already
+        # queued in Qt. Invalidate them before another session can attach.
+        self._client_token = None
+        if self.client:
+            self.client.stop()
+            self.client = None
+        self.view.detach()
+        self.server_name = ""
+        # A window still titled after the server it is no longer showing reads
+        # as a live session.
+        self.label = ""
+        self.connected = False
+        self.changed.emit()
+
+    def disconnect(self):
+        """The user asked to stop. Abandons any reconnect in flight."""
+        self._reconnect_timer.stop()
+        self._reconnect_attempt = 0
+        self._session = None
+        self._teardown()
+        self._set_status("Not connected")
+
+    # ----------------------------------------------------------- reconnecting
+
+    def _should_reconnect(self):
+        """Whether a session that just ended is worth silently redialling.
+
+        Must be asked before the client is torn down, since it is the client
+        that knows how far it got. A sequence only *starts* when a session
+        that was actually up got cut off: a host that never answered is far
+        more often a typo or a server that is not running, and ten silent
+        retries would only delay saying so. Once started it continues on
+        failed attempts too, or a link that stays down for a second would
+        exhaust the budget on the first try.
+        """
+        if not (self.auto_reconnect and self._session):
+            return False  # not wanted here, or the user has stopped
+        if self.client is not None and self.client.auth_failed:
+            # The password will not have improved in half a second, and
+            # repeating a rejected one can lock the account out.
+            return False
+        return bool(self._reconnect_attempt
+                    or (self.client is not None and self.client.was_connected))
+
+    def _retry_connection(self):
+        """One silent redial, on the wait set when the link went."""
+        session = self._session
+        if not session:
+            return
+        attempt = self._reconnect_attempt + 1
+        host, port = session["host"], session["port"]
+        self.connect_to(**session)  # zeroes the counter
+        self._reconnect_attempt = attempt
+        # connect_to has just announced a plain "Connecting to ...", which is
+        # true but reads as a fresh session the user started. Say what this
+        # actually is, and keep the count visible while the dial is in flight.
+        self._set_status(f"Reconnecting to {host}:{port} "
+                         f"(attempt {attempt} of {RECONNECT_ATTEMPTS})...")
+
+    def _session_resized(self, token, width, height):
+        if token is self._client_token:
+            self._on_resize(width, height)
+
+    def _session_damaged(self, token, x, y, w, h):
+        if token is self._client_token:
+            self.view.on_damage(x, y, w, h)
+
+    def _session_disconnected(self, token, reason):
+        if token is self._client_token:
+            self._on_disconnect(reason)
+
+    def _session_clipboard(self, token, text):
+        if token is self._client_token:
+            self._on_remote_clipboard(text)
+
+    def _on_resize(self, width, height):
+        # The session is up, so the retry budget is spent and replenished. Any
+        # later drop starts counting from one again.
+        self._reconnect_attempt = 0
+        self.view.on_resize(width, height)
+        if self._pending_history:
+            positional, session = self._pending_history
+            self._pending_history = None
+            self.remember.emit(positional, session)
+
+        # Anything copied before the session came up was never sent - there was
+        # no connection to send it over - so offer it now. Otherwise you copy
+        # on Windows, connect, and find the remote paste gives you nothing.
+        if not self._clipboard_primed:
+            self._clipboard_primed = True
+            self._on_local_clipboard()
+
+        self.label = self.server_name or (self.client.desktop_name
+                                          if self.client else "")
+        self.connected = self.client is not None
+        where = f"Connected to {self.label}" if self.label else "Connected"
+        self._set_status(f"{where} - remote desktop {width}x{height}, "
+                         "scaled to window")
+
+    def _on_remote_clipboard(self, text):
+        """The server copied something; mirror it locally."""
+        if not (self.share_clipboard and self.active and text):
+            return
+        self._clipboard_echo = text
+        QApplication.clipboard().setText(text)
+
+    def _on_local_clipboard(self):
+        """We copied something; offer it to the server."""
+        if not (self.share_clipboard and self.active and self.client):
+            return
+        text = QApplication.clipboard().text()
+        if not text or text == self._clipboard_echo:
+            return  # came from the server, or we already sent it
+        # Only remember it as sent if it actually went. Until the handshake
+        # finishes the client refuses to send, and recording it here would mean
+        # that text was never offered again.
+        if self.client.send_clipboard(text):
+            self._clipboard_echo = text
+
+    def _on_disconnect(self, reason):
+        # Asked first: the answer depends on the client that _teardown drops.
+        retrying = self._should_reconnect()
+        self._teardown()
+        self._pending_history = None  # never connected, so nothing to remember
+
+        if retrying and self._reconnect_attempt < RECONNECT_ATTEMPTS:
+            # The count already made indexes the wait before the next one.
+            delay = RECONNECT_DELAYS_MS[self._reconnect_attempt]
+            self._set_status(
+                f"Connection lost - reconnecting in {delay / 1000:g}s "
+                f"(attempt {self._reconnect_attempt + 1} "
+                f"of {RECONNECT_ATTEMPTS})...")
+            self._reconnect_timer.start(delay)
+            return
+
+        self._set_status(f"Disconnected: {reason}" if reason else "Disconnected")
+        # Only now, once the retries are spent, is it worth interrupting.
+        if reason:
+            self.failed.emit(reason)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings=None):
         super().__init__()
@@ -982,9 +1304,14 @@ class MainWindow(QMainWindow):
         self.host_panel.refresh_requested.connect(self._on_panel_refresh_requested)
         self.splitter.addWidget(self.host_panel)
 
-        # Remote view
-        self.view = RemoteView()
-        self.splitter.addWidget(self.view)
+        # One Session per tab. The tab bar only appears once there is a second,
+        # so a single session looks the way the viewer always has.
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)  # dragged into any order
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.splitter.addWidget(self.tabs)
 
         self.setCentralWidget(self.splitter)
 
@@ -997,36 +1324,10 @@ class MainWindow(QMainWindow):
         self.update_notice.hide()
         self.resize(1400, 800)  # Wider to accommodate sidebar
 
-        self.client = None
-        self._client_token = None
         # Takes Alt+Tab and the like from Windows while the remote has focus.
+        # One per window: it serves whichever session is in front.
         self._key_hook = KeyboardHook(self._remote_has_keyboard,
                                       self._send_system_key)
-        self._pending_history = None
-        self.server_name = ""
-        self.signals = ClientSignals()
-        self.signals.resized.connect(self._session_resized)
-        self.signals.damaged.connect(self._session_damaged)
-        self.signals.disconnected.connect(self._session_disconnected)
-        self.signals.clipboard.connect(self._session_clipboard)
-
-        self.share_clipboard = True
-        # Auto-reconnect state. `_session` holds the arguments to replay, and
-        # doubles as the "there is a session to go back to" flag; it is set
-        # when connecting and cleared only when the user stops.
-        self.auto_reconnect = False
-        self._session = None
-        self._reconnect_attempt = 0
-        self._reconnect_timer = QTimer(self)
-        self._reconnect_timer.setSingleShot(True)
-        # The interval is set per attempt, from RECONNECT_DELAYS_MS.
-        self._reconnect_timer.timeout.connect(self._retry_connection)
-
-        self._clipboard_primed = False
-        # Text we put on the clipboard ourselves, or last sent. Without this
-        # the server's text lands locally, fires dataChanged, and goes straight
-        # back - an endless round trip on every copy.
-        self._clipboard_echo = None
         QApplication.clipboard().dataChanged.connect(self._on_local_clipboard)
 
         file_menu = self.menuBar().addMenu("&File")
@@ -1053,9 +1354,23 @@ class MainWindow(QMainWindow):
         # The panel's own « and » buttons must keep the menu tick truthful.
         self.host_panel.collapsed_changed.connect(self._on_sidebar_collapsed)
 
+        view_menu.addSeparator()
+        self.next_tab_action = QAction("&Next Tab", self)
+        self.next_tab_action.setShortcut(QKeySequence("Ctrl+Alt+PgDown"))
+        self.next_tab_action.triggered.connect(lambda: self._step_tab(1))
+        self.previous_tab_action = QAction("&Previous Tab", self)
+        self.previous_tab_action.setShortcut(QKeySequence("Ctrl+Alt+PgUp"))
+        self.previous_tab_action.triggered.connect(lambda: self._step_tab(-1))
+        for action in (self.next_tab_action, self.previous_tab_action):
+            action.setShortcutContext(Qt.ApplicationShortcut)
+            view_menu.addAction(action)
+
         # Also owned by the window, so F11 still works once the menu bar is
-        # hidden - otherwise full screen would be a one-way door.
-        self.addAction(self.fullscreen_action)
+        # hidden - otherwise full screen would be a one-way door. The same
+        # goes for switching tabs.
+        for action in (self.fullscreen_action, self.next_tab_action,
+                       self.previous_tab_action):
+            self.addAction(action)
 
         help_menu = self.menuBar().addMenu("&Help")
         self.check_updates_action = help_menu.addAction(
@@ -1073,9 +1388,154 @@ class MainWindow(QMainWindow):
         self._menus = [(file_menu, "&File"), (view_menu, "&View"),
                        (help_menu, "&Help")]
         self.last_connection = ("", 5900, "", WHEEL_SPEED_DEFAULT)
+
+        # Last, since bringing a session to the front updates the menus.
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self._add_session()
+
         self._restore_preferences()
         if self.check_updates_startup_action.isChecked():
             QTimer.singleShot(0, self._check_startup_updates)
+
+    # --------------------------------------------------------------- sessions
+
+    @property
+    def session(self):
+        """The session in front: the one the menus, keys and clipboard serve."""
+        return self.tabs.currentWidget()
+
+    def sessions(self):
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    def _add_session(self):
+        session = Session()
+        session.changed.connect(self._sync)
+        session.remember.connect(self._remember)
+        session.failed.connect(
+            lambda reason: self._on_session_failed(session, reason))
+        self.tabs.addTab(session, "Not connected")
+        return session
+
+    def _tab_for(self, host):
+        """The tab showing, redialling or last refused by host, preferring
+        the one in front; None if there is none."""
+        return next((session for session in [self.session] + self.sessions()
+                     if session.host == host), None)
+
+    def _step_tab(self, step):
+        self.tabs.setCurrentIndex(
+            (self.tabs.currentIndex() + step) % self.tabs.count())
+
+    def close_tab(self, index):
+        """End a tab's session. The last tab stays, as an empty one."""
+        session = self.tabs.widget(index)
+        session.disconnect()
+        if self.tabs.count() > 1:
+            self.tabs.removeTab(index)
+            session.deleteLater()
+
+    def _on_tab_changed(self):
+        current = self.session
+        for session in self.sessions():
+            session.set_active(session is current)
+        if current.client is not None:
+            current.view.setFocus()
+        reason, current.unseen_failure = current.unseen_failure, ""
+        self._sync()
+        if reason:
+            QMessageBox.warning(self, "Disconnected", reason)
+
+    def _sync(self):
+        """Bring the window into line with its sessions after any change."""
+        sessions = self.sessions()
+        bar = self.tabs.tabBar()
+        for index, session in enumerate(sessions):
+            self.tabs.setTabText(index, session.label or session.host
+                                 or "Not connected")
+            # A tab behind another that gave up says so until it is looked at.
+            failed = bool(session.unseen_failure)
+            bar.setTabTextColor(index, QColor(Qt.red) if failed else QColor())
+            self.tabs.setTabIcon(index, self.style().standardIcon(
+                QStyle.SP_MessageBoxWarning) if failed else QIcon())
+        # Full screen belongs to the remote desktop alone.
+        bar.setVisible(len(sessions) > 1
+                       and not self.fullscreen_action.isChecked())
+        self.host_panel.set_connected_hosts(
+            session.host for session in sessions if session.connected)
+
+        session = self.session
+        self.setWindowTitle(f"{session.label} - OpenVNCViewer" if session.label
+                            else "OpenVNCViewer")
+        self.status.setText(session.status_text)
+        live = session.client is not None
+        self._set_menu_mnemonics(not live)
+        # Never left taking keys for a window with no session behind it.
+        if live and session.send_alt_shortcuts:
+            self._key_hook.install()
+        else:
+            self._key_hook.uninstall()
+
+    def _remember(self, positional, session):
+        self.history.remember(*positional, **session)
+        self.host_panel.refresh_list()  # highlighted again by _sync
+
+    def _on_session_failed(self, session, reason):
+        if session is self.session:
+            QMessageBox.warning(self, "Disconnected", reason)
+        else:
+            # Not now: it would be about a desktop you are not looking at.
+            session.unseen_failure = reason
+            self._sync()
+
+    def _remote_has_keyboard(self):
+        """Whether a key typed now would go to the remote session.
+
+        Asked by the keyboard hook for every key on the machine, so the remote
+        view must have focus in the active window: a key typed into the
+        sidebar, a dialog or another application is none of ours.
+        """
+        session = self.session
+        return bool(session.client and self.isActiveWindow()
+                    and session.view.hasFocus())
+
+    def _send_system_key(self, keysym, down):
+        if self.session.client:
+            self.session.client.send_key(keysym, down)
+
+    def _on_local_clipboard(self):
+        self.session._on_local_clipboard()
+
+    def connect_to(self, host, port, username, password,
+                   wheel_speed=WHEEL_SPEED_DEFAULT, server_name="",
+                   save_password=False, share_clipboard=True,
+                   alt_is_command=True, auto_reconnect=False,
+                   send_alt_shortcuts=True, picture_quality="high",
+                   new_tab=False):
+        """Connect the session in front, replacing whatever it was showing,
+        or a new tab - unless the one in front is idle, which is used rather
+        than left behind empty."""
+        self.last_connection = (host, port, username, wheel_speed)
+        # Revoking a saved password is not a history update and must not wait
+        # for the connection to succeed. Untick the box, fail to connect, and
+        # deferring this would leave the old token on disk after the user asked
+        # for it to be gone. Clears the token in place, so an unknown host still
+        # records nothing and a known one keeps its place in the list.
+        if not save_password:
+            self.history.forget_password(host)
+        session = self.session
+        if new_tab and not session.idle:
+            session = self._add_session()
+            self.tabs.setCurrentWidget(session)
+        session.connect_to(host, port, username, password, wheel_speed,
+                           server_name, save_password, share_clipboard,
+                           alt_is_command, auto_reconnect,
+                           send_alt_shortcuts, picture_quality)
+
+    def disconnect(self):
+        """The user asked to stop the session in front."""
+        self.session.disconnect()
+
+    # ------------------------------------------------------------ preferences
 
     def _restore_preferences(self):
         if self._settings is None:
@@ -1188,7 +1648,7 @@ class MainWindow(QMainWindow):
         """
         # Whatever is held down now would otherwise stick: the remote never
         # sees the release, because the window is busy changing state.
-        self.view.release_all_keys()
+        self.session.view.release_all_keys()
 
         self.menuBar().setVisible(not enabled)
         self.statusBar().setVisible(not enabled)
@@ -1200,7 +1660,8 @@ class MainWindow(QMainWindow):
             self.showMaximized()
         else:
             self.showNormal()
-        self.view.setFocus()
+        self.session.view.setFocus()
+        self._sync()  # the tab bar is hidden in full screen
 
     def show_about(self):
         # Built rather than using QMessageBox.about() so the Bitcoin address is
@@ -1242,267 +1703,41 @@ class MainWindow(QMainWindow):
         # The dialog's Remove button edits history whether or not it was
         # accepted, so the sidebar must catch up either way.
         self.host_panel.refresh_list()
-        if self.client and self._session:
-            self.host_panel.set_connected_state(self._session["host"])
+        self._sync()  # the refresh dropped the connected highlight
         if accepted:
             (host, port, username, password, wheel_speed, name,
              save_password, share_clipboard, alt_is_command,
              auto_reconnect, send_alt_shortcuts,
              picture_quality) = dialog.values()
             if host:
+                # The server's own tab if it has one, with the settings just
+                # chosen; otherwise a tab of its own.
+                existing = self._tab_for(host)
+                if existing is not None:
+                    self.tabs.setCurrentWidget(existing)
                 self.connect_to(host, port, username, password, wheel_speed,
                                 name, save_password, share_clipboard,
                                 alt_is_command, auto_reconnect,
-                                send_alt_shortcuts, picture_quality)
+                                send_alt_shortcuts, picture_quality,
+                                new_tab=existing is None)
 
-    def connect_to(self, host, port, username, password,
-                   wheel_speed=WHEEL_SPEED_DEFAULT, server_name="",
-                   save_password=False, share_clipboard=True,
-                   alt_is_command=True, auto_reconnect=False,
-                   send_alt_shortcuts=True, picture_quality="high"):
-        # Not `disconnect`: that is the user saying stop, and it abandons the
-        # retry sequence. Dialling somewhere new only ends the current session.
-        self._reconnect_timer.stop()
-        # Any session begun from here is a fresh one with a full retry budget.
-        # _retry_connection is the sole exception and puts the count back.
-        self._reconnect_attempt = 0
-        self._teardown()
-        self.share_clipboard = share_clipboard
-        self.auto_reconnect = auto_reconnect
-        # Everything needed to dial this server again without asking. The
-        # password is held for the life of the session either way - RFBClient
-        # keeps its own copy - so this adds no exposure that was not there.
-        self._session = {
-            "host": host, "port": port, "username": username,
-            "password": password, "wheel_speed": wheel_speed,
-            "server_name": server_name, "save_password": save_password,
-            "share_clipboard": share_clipboard,
-            "alt_is_command": alt_is_command,
-            "auto_reconnect": auto_reconnect,
-            "send_alt_shortcuts": send_alt_shortcuts,
-            "picture_quality": picture_quality,
-        }
-        self.view.alt_is_command = alt_is_command
-        # Removed again by _teardown, so it is never left taking keys from a
-        # window with no session behind it.
-        if send_alt_shortcuts:
-            self._key_hook.install()
-        # A fresh session has seen none of our clipboard yet, so forget what we
-        # told the last one and offer the current contents once it is up.
-        self._clipboard_echo = None
-        self._clipboard_primed = False
-        self.view.wheel_speed = wheel_speed
-        self.last_connection = (host, port, username, wheel_speed)
-        # Encrypt now, while the password is still in hand. An empty token
-        # means "forget whatever was saved for this server".
-        token = secretstore.encrypt(password) if save_password else None
-        # Held until the session actually comes up: the list is of servers
-        # connected to, not of hosts typed.
-        self._pending_history = ((host, port, username, server_name,
-                                  token or ""),
-                                 {"wheel_speed": wheel_speed,
-                                  "share_clipboard": share_clipboard,
-                                  "alt_is_command": alt_is_command,
-                                  "auto_reconnect": auto_reconnect,
-                                  "send_alt_shortcuts": send_alt_shortcuts,
-                                  "picture_quality": picture_quality})
-        # Revoking a saved password is not a history update and must not wait
-        # for the connection to succeed. Untick the box, fail to connect, and
-        # deferring this would leave the old token on disk after the user asked
-        # for it to be gone. Clears the token in place, so an unknown host still
-        # records nothing and a known one keeps its place in the list.
-        if not save_password:
-            self.history.forget_password(host)
-        self.server_name = server_name
-        self.status.setText(f"Connecting to {host}:{port}...")
-        jpeg_quality = JPEG_QUALITY[picture_quality]
-        # A build missing Qt's JPEG plugin must not ask for what it cannot show.
-        if b"jpeg" not in [bytes(f) for f in QImageReader.supportedImageFormats()]:
-            jpeg_quality = None
-        token = self._client_token = object()
-        self.client = RFBClient(
-            host, port, username, password,
-            on_resize=lambda w, h: self.signals.resized.emit(token, w, h),
-            on_damage=lambda *bounds: self.signals.damaged.emit(token, *bounds),
-            on_disconnect=lambda reason: self.signals.disconnected.emit(token, reason),
-            on_clipboard=lambda text: self.signals.clipboard.emit(token, text),
-            jpeg_quality=jpeg_quality, decode_jpeg=decode_jpeg,
-        )
-        self.view.attach(self.client)
-        self._set_menu_mnemonics(False)
-        self.view.setFocus()
-        self.client.start()
+    def _on_panel_connect_requested(self, host, port, server_name, where=""):
+        """Handle connection request from sidebar panel.
 
-    def _teardown(self):
-        """End the live session, leaving the reconnect sequence alone.
-
-        Split from `disconnect` because a silent redial has to do all of this
-        between attempts - the framebuffer belongs to the client that just
-        died, and the view holds a pointer into it - without that counting as
-        the user giving up.
+        `where` is "new" or "current" tab. Without one (a double-click) it is
+        the server's own tab, if it has one, and otherwise a new one.
         """
-        # stop() silences future callbacks, but cannot retract signals already
-        # queued in Qt. Invalidate them before another session can attach.
-        self._client_token = None
-        self._key_hook.uninstall()
-        if self.client:
-            self.client.stop()
-            self.client = None
-        self.view.detach()
-        self.host_panel.set_disconnected_state()
-        self._set_menu_mnemonics(True)
-        self.server_name = ""
-        self.setWindowTitle("OpenVNCViewer")
+        if not where:
+            existing = self._tab_for(host)
+            if existing is None:
+                where = "new"
+            else:
+                self.tabs.setCurrentWidget(existing)
+                if not existing.idle:
+                    return  # already up, or already redialling
+                where = "current"
+        new_tab = where == "new"
 
-    def _remote_has_keyboard(self):
-        """Whether a key typed now would go to the remote session.
-
-        Asked by the keyboard hook for every key on the machine, so the remote
-        view must have focus in the active window: a key typed into the
-        sidebar, a dialog or another application is none of ours.
-        """
-        return bool(self.client and self.isActiveWindow()
-                    and self.view.hasFocus())
-
-    def _send_system_key(self, keysym, down):
-        if self.client:
-            self.client.send_key(keysym, down)
-
-    def disconnect(self):
-        """The user asked to stop. Abandons any reconnect in flight."""
-        self._reconnect_timer.stop()
-        self._reconnect_attempt = 0
-        self._session = None
-        self._teardown()
-        self.status.setText("Not connected")
-
-    # ----------------------------------------------------------- reconnecting
-
-    def _should_reconnect(self):
-        """Whether a session that just ended is worth silently redialling.
-
-        Must be asked before the client is torn down, since it is the client
-        that knows how far it got. A sequence only *starts* when a session
-        that was actually up got cut off: a host that never answered is far
-        more often a typo or a server that is not running, and ten silent
-        retries would only delay saying so. Once started it continues on
-        failed attempts too, or a link that stays down for a second would
-        exhaust the budget on the first try.
-        """
-        if not (self.auto_reconnect and self._session):
-            return False  # not wanted here, or the user has stopped
-        if self.client is not None and self.client.auth_failed:
-            # The password will not have improved in half a second, and
-            # repeating a rejected one can lock the account out.
-            return False
-        return bool(self._reconnect_attempt
-                    or (self.client is not None and self.client.was_connected))
-
-    def _retry_connection(self):
-        """One silent redial, on the wait set when the link went."""
-        session = self._session
-        if not session:
-            return
-        attempt = self._reconnect_attempt + 1
-        host, port = session["host"], session["port"]
-        self.connect_to(**session)  # zeroes the counter
-        self._reconnect_attempt = attempt
-        # connect_to has just announced a plain "Connecting to ...", which is
-        # true but reads as a fresh session the user started. Say what this
-        # actually is, and keep the count visible while the dial is in flight.
-        self.status.setText(f"Reconnecting to {host}:{port} "
-                            f"(attempt {attempt} of {RECONNECT_ATTEMPTS})...")
-
-    def _session_resized(self, token, width, height):
-        if token is self._client_token:
-            self._on_resize(width, height)
-
-    def _session_damaged(self, token, x, y, w, h):
-        if token is self._client_token:
-            self.view.on_damage(x, y, w, h)
-
-    def _session_disconnected(self, token, reason):
-        if token is self._client_token:
-            self._on_disconnect(reason)
-
-    def _session_clipboard(self, token, text):
-        if token is self._client_token:
-            self._on_remote_clipboard(text)
-
-    def _on_resize(self, width, height):
-        # The session is up, so the retry budget is spent and replenished. Any
-        # later drop starts counting from one again.
-        self._reconnect_attempt = 0
-        self.view.on_resize(width, height)
-        if self._pending_history:
-            positional, session = self._pending_history
-            self.history.remember(*positional, **session)
-            self._pending_history = None
-            self.host_panel.refresh_list()  # highlighted below
-
-        # Anything copied before the session came up was never sent - there was
-        # no connection to send it over - so offer it now. Otherwise you copy
-        # on Windows, connect, and find the remote paste gives you nothing.
-        if not self._clipboard_primed:
-            self._clipboard_primed = True
-            self._on_local_clipboard()
-
-        label = self.server_name or (self.client.desktop_name if self.client
-                                     else "")
-        self.setWindowTitle(f"{label} - OpenVNCViewer" if label
-                            else "OpenVNCViewer")
-        where = f"Connected to {label}" if label else "Connected"
-        self.status.setText(f"{where} - remote desktop {width}x{height}, "
-                            "scaled to window")
-
-        if self.client and self._session:
-            self.host_panel.set_connected_state(self._session["host"])
-
-    def _on_remote_clipboard(self, text):
-        """The server copied something; mirror it locally."""
-        if not self.share_clipboard or not text:
-            return
-        self._clipboard_echo = text
-        QApplication.clipboard().setText(text)
-
-    def _on_local_clipboard(self):
-        """We copied something; offer it to the server."""
-        if not (self.share_clipboard and self.client):
-            return
-        text = QApplication.clipboard().text()
-        if not text or text == self._clipboard_echo:
-            return  # came from the server, or we already sent it
-        # Only remember it as sent if it actually went. Until the handshake
-        # finishes the client refuses to send, and recording it here would mean
-        # that text was never offered again.
-        if self.client.send_clipboard(text):
-            self._clipboard_echo = text
-
-    def _on_disconnect(self, reason):
-        # Asked first: the answer depends on the client that _teardown drops.
-        retrying = self._should_reconnect()
-        # A window still titled after the server it is no longer showing reads
-        # as a live session.
-        self._teardown()
-        self._pending_history = None  # never connected, so nothing to remember
-
-        if retrying and self._reconnect_attempt < RECONNECT_ATTEMPTS:
-            # The count already made indexes the wait before the next one.
-            delay = RECONNECT_DELAYS_MS[self._reconnect_attempt]
-            self.status.setText(
-                f"Connection lost - reconnecting in {delay / 1000:g}s "
-                f"(attempt {self._reconnect_attempt + 1} "
-                f"of {RECONNECT_ATTEMPTS})...")
-            self._reconnect_timer.start(delay)
-            return
-
-        self.status.setText(f"Disconnected: {reason}" if reason else "Disconnected")
-        # Only now, once the retries are spent, is it worth interrupting.
-        if reason:
-            QMessageBox.warning(self, "Disconnected", reason)
-
-    def _on_panel_connect_requested(self, host, port, server_name):
-        """Handle connection request from sidebar panel."""
         # Find the server entry in history
         entry = None
         for hist_entry in self.history.entries():
@@ -1512,8 +1747,8 @@ class MainWindow(QMainWindow):
 
         if not entry:
             # Fallback: just use the host and port
-            self.auto_reconnect = True
-            self.connect_to(host, port, "", "", server_name=server_name)
+            self.connect_to(host, port, "", "", server_name=server_name,
+                            new_tab=new_tab)
             return
 
         # Use saved credentials from history
@@ -1534,7 +1769,8 @@ class MainWindow(QMainWindow):
             alt_is_command=entry.get("alt_is_command", True),
             auto_reconnect=entry["auto_reconnect"],
             send_alt_shortcuts=entry["send_alt_shortcuts"],
-            picture_quality=entry["picture_quality"]
+            picture_quality=entry["picture_quality"],
+            new_tab=new_tab
         )
 
     @staticmethod
@@ -1576,9 +1812,11 @@ class MainWindow(QMainWindow):
         dialog = ConnectDialog(history=self.history, parent=self)
         self._connect_from_dialog(dialog)
 
-    def _on_panel_disconnect_requested(self):
-        """Disconnect the active VNC session from the sidebar menu."""
-        self.disconnect()
+    def _on_panel_disconnect_requested(self, host):
+        """Disconnect every tab on a server, from the sidebar menu."""
+        for session in self.sessions():
+            if session.host == host:
+                session.disconnect()
 
     def _on_panel_refresh_requested(self):
         """Refresh the host list panel."""
@@ -1616,9 +1854,18 @@ class MainWindow(QMainWindow):
         self.host_panel.set_collapsed(not self.toggle_sidebar_action.isChecked())
 
     def closeEvent(self, event):
+        live = [session for session in self.sessions() if not session.idle]
+        if len(live) > 1 and QMessageBox.question(
+                self, "Close OpenVNCViewer",
+                f"Close all {len(live)} sessions?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No) != QMessageBox.Yes:
+            event.ignore()
+            return
         self._closing = True
         if self._update_checker is not None:
             self._update_checker.cancel()
         self._save_preferences()
-        self.disconnect()
+        for session in self.sessions():
+            session.disconnect()
         super().closeEvent(event)

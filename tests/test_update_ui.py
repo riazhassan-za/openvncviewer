@@ -97,13 +97,13 @@ class UpdateUITest(unittest.TestCase):
 
     def test_startup_notice_preserves_the_session_without_a_modal(self):
         window = self.window()
-        client = window.client = mock.Mock()
+        client = window.session.client = mock.Mock()
         window.status.setText("Connected to test desktop")
         window.check_for_updates(manual=False)
         window._update_checker.finished.emit(RELEASE, "")
         self.assertFalse(window.update_notice.isHidden())
         self.assertIn("99.0.0", window.update_notice.text())
-        self.assertIs(window.client, client)
+        self.assertIs(window.session.client, client)
         client.stop.assert_not_called()
         self.assertEqual(window.status.text(), "Connected to test desktop")
         self.info.assert_not_called()

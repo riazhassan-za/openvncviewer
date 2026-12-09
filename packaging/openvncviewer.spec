@@ -11,6 +11,7 @@ import os
 
 ROOT = os.path.dirname(SPECPATH)  # noqa: F821 - SPECPATH is injected
 SRC = os.path.join(ROOT, "src")
+ICON = os.path.join(SRC, "openvncviewer", "app.ico")
 
 EXCLUDED_QT = [
     "Qt3DAnimation", "Qt3DCore", "Qt3DExtras", "Qt3DInput", "Qt3DLogic",
@@ -36,7 +37,8 @@ a = Analysis(
     [os.path.join(SPECPATH, "entry.py")],  # noqa: F821
     pathex=[SRC],
     binaries=[],
-    datas=[],
+    # The window loads the icon at run time; the exe's own icon is below.
+    datas=[(ICON, "openvncviewer")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -55,6 +57,7 @@ exe = EXE(  # noqa: F821
     a.datas,
     [],
     name="OpenVNCViewer",
+    icon=ICON,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
