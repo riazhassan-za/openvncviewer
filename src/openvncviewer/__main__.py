@@ -1,4 +1,4 @@
-# OpenVNCViewer - a VNC viewer for macOS Screen Sharing with window scaling.
+# OpenVNCViewer - multi-tab VNC viewer for macOS Screen Sharing and VNC servers.
 # Copyright (C) 2026 The OpenVNCViewer contributors
 #
 # This program is free software: you can redistribute it and/or modify it
@@ -55,7 +55,8 @@ def follow_dark_mode(app):
 def main():
     parser = argparse.ArgumentParser(
         prog="openvncviewer",
-        description="VNC viewer for macOS Screen Sharing, scaled to the window")
+        description="Multi-tab VNC viewer for macOS Screen Sharing and "
+                    "standard VNC servers, scaled to the window")
     parser.add_argument("--host", default="", help="hostname or IP of the Mac")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
                         help=f"VNC port (default: {DEFAULT_PORT})")

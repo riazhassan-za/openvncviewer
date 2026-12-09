@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "openvncviewer"
 # Single source of truth: openvncviewer.__version__ (see tool.setuptools.dynamic).
 dynamic = ["version"]
-description = "A VNC viewer for 64-bit Windows, with support for macOS Screen Sharing and standard VNC servers, that scales the remote desktop to the client window"
+description = "A multi-tab, multi-connection VNC viewer for 64-bit Windows: several macOS Screen Sharing and standard VNC sessions at once, each in its own tab and scaled to the window"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

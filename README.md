@@ -2,17 +2,29 @@
 
 # OpenVNCViewer for Windows
 
-**A VNC viewer for 64-bit Windows, with support for macOS Screen Sharing and
-standard VNC servers.**
+**A multi-tab, multi-connection VNC viewer for 64-bit Windows.** Connect to
+several Macs and VNC servers at once, each in its own tab, with macOS Screen
+Sharing logins and standard VNC passwords, and every desktop scaled to the
+window.
 
 [![CI](https://github.com/riazhassan-za/openvncviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/riazhassan-za/openvncviewer/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: Windows x64 | ARM64](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20ARM64-0078D6.svg)](#platform-support)
 
-It scales the remote desktop to whatever size the client window happens to be.
-It logs in to **macOS Screen Sharing** with a real macOS account name and
-password, and also connects to **standard VNC servers** using the ordinary VNC
-password.
+Open as many remote desktops as you need in one window, one per
+[tab](#tabs), and each runs as if it were a viewer of its own: its own
+connection, its own auto-reconnect, its own settings. Only the tab in front
+uses bandwidth for screen updates, so the others cost next to nothing until you
+switch back to them.
+
+![Two sessions open in tabs, a Mac in front](screenshots/tabs.png)
+
+*Two sessions in one window: a Mac in front and a TV behind it, with the saved
+servers on the left.*
+
+Every desktop is scaled to whatever size the window happens to be. It logs in
+to **macOS Screen Sharing** with a real macOS account name and password, and
+also connects to **standard VNC servers** using the ordinary VNC password.
 
 Most viewers make you choose between a 1:1 window the size of the Mac's display
 and a scrollable viewport. This one always fits the desktop to the window,
@@ -33,6 +45,9 @@ Two things are awkward with the usual Windows VNC clients against a Mac:
    turning on a separate, weaker option on the Mac.
 2. **Scaling.** A 3420x2214 Retina desktop on a 1920x1080 monitor is
    unusable without client-side scaling.
+3. **Several machines at once.** Keeping a handful of Macs and servers open
+   usually means a handful of viewer windows to juggle. Here they are tabs in
+   one window, switched with a click or Ctrl+Alt+PgDn.
 
 <img src="screenshots/other-clients.png" alt="A downloads folder of VNC clients, crossed out" width="420">
 

@@ -1,4 +1,4 @@
-# OpenVNCViewer - a VNC viewer for macOS Screen Sharing with window scaling.
+# OpenVNCViewer - multi-tab VNC viewer for macOS Screen Sharing and VNC servers.
 # Copyright (C) 2026 The OpenVNCViewer contributors
 #
 # This program is free software: you can redistribute it and/or modify it
@@ -1672,8 +1672,9 @@ class MainWindow(QMainWindow):
         about.setTextInteractionFlags(Qt.TextBrowserInteraction)
         about.setText(
             f"<b>OpenVNCViewer for Windows {__version__}</b>"
-            "<p>A VNC viewer for 64-bit Windows, with support for macOS Screen "
-            "Sharing and standard VNC servers. It scales the remote desktop to "
+            "<p>A multi-tab, multi-connection VNC viewer for 64-bit Windows, "
+            "for macOS Screen Sharing and standard VNC servers. Each session "
+            "runs in its own tab, and each remote desktop is scaled to "
             "whatever size the client window is.</p>"
             # The GPL asks interactive programs to carry a warranty notice.
             "<p>Copyright &copy; 2026 The OpenVNCViewer contributors.<br>"
