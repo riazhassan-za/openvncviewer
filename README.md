@@ -335,7 +335,10 @@ The dialog offers two modes:
 You can adjust the delay between key presses (10–500ms) to match your server's
 responsiveness. The default is 50ms. Any character can be sent, including €,
 smart quotes and non-Latin letters, as well as Enter and Tab; other control
-characters are skipped.
+characters are skipped. Capitals and symbols are sent with Shift held, as on a
+US keyboard. Servers that press physical keys, such as QEMU/KVM consoles, can
+only type what is on their configured keyboard layout: characters missing from
+it are lost, and on a non-US layout some symbols may come out wrong.
 
 A send that runs past half a second opens a progress window showing how many
 characters have been sent. **Stop** (or

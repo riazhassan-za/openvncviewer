@@ -81,27 +81,27 @@ class TextSendWireTest(unittest.TestCase):
 
     def test_windows_line_endings_and_unicode_reach_the_peer_as_single_keys(self):
         sender = TextSender(self.client, delay_ms=0)
-        sender.send_text("A\r\n\u20ac\x00\t")
+        sender.send_text("a\r\n\u20ac\x00\t")
         self.finish(sender)
-        expected = (0x41, 0xFF0D, 0x010020AC, 0xFF09)
+        expected = (0x61, 0xFF0D, 0x010020AC, 0xFF09)
         self.assertEqual(self.events, [(key, down) for key in expected
                                       for down in (True, False)])
 
     def test_progress_counts_only_characters_sent_to_the_peer(self):
         sender = TextSender(self.client, delay_ms=0)
         progress = QSignalSpy(sender.progress)
-        sender.send_text("A\r\n\u20ac\x00\t")
+        sender.send_text("a\r\n\u20ac\x00\t")
         self.finish(sender)
         self.assertEqual([progress.at(i) for i in range(progress.count())],
                          [[0, 4], [1, 4], [2, 4], [3, 4], [4, 4]])
 
     def test_stopping_during_a_key_press_releases_it_without_typing_the_next(self):
         sender = TextSender(self.client, delay_ms=500)
-        sender.send_text("AB")
+        sender.send_text("ab")
         self.assertTrue(self.pressed.wait(2), "no key reached the peer")
         sender.stop()
         self.finish(sender)
-        self.assertEqual(self.events, [(0x41, True), (0x41, False)])
+        self.assertEqual(self.events, [(0x61, True), (0x61, False)])
 
 
 class TextSendWindowTest(unittest.TestCase):
@@ -141,7 +141,7 @@ class TextSendWindowTest(unittest.TestCase):
                 release_second.wait(3)
 
         self.client.send_key = hold_second
-        self.view._send_text_input("A\n\u20ac", 5)
+        self.view._send_text_input("a\n\u20ac", 5)
         sender = self.view._text_sender
         progress = self.view._text_progress
         self.assertFalse(progress.isVisible(), "shown before the send ran long")
@@ -168,15 +168,15 @@ class TextSendWindowTest(unittest.TestCase):
                 super().showEvent(event)
 
         with mock.patch.object(ui, "QProgressDialog", Recording):
-            self.view._send_text_input("AB", 5)
+            self.view._send_text_input("ab", 5)
             self.finish(self.view._text_sender)
             QTest.qWait(ui.TEXT_PROGRESS_DELAY_MS + 200)
-        self.assertEqual(self.client.events, [(0x41, True), (0x41, False),
-                                              (0x42, True), (0x42, False)])
+        self.assertEqual(self.client.events, [(0x61, True), (0x61, False),
+                                              (0x62, True), (0x62, False)])
         self.assertEqual(shown, [])
 
     def test_asking_again_during_a_send_shows_its_progress_at_once(self):
-        self.view._send_text_input("AB", 500)
+        self.view._send_text_input("ab", 500)
         sender = self.view._text_sender
         self.assertTrue(self.client.pressed.wait(2))
         self.view._prompt_text_input()
@@ -185,17 +185,17 @@ class TextSendWindowTest(unittest.TestCase):
         self.finish(sender)
 
     def test_stop_button_interrupts_the_send_and_releases_the_current_key(self):
-        self.view._send_text_input("AB", 500)
+        self.view._send_text_input("ab", 500)
         sender = self.view._text_sender
         self.assertTrue(self.client.pressed.wait(2))
         self.view._text_progress.findChild(QPushButton).click()
         self.finish(sender)
-        self.assertEqual(self.client.events, [(0x41, True), (0x41, False)])
+        self.assertEqual(self.client.events, [(0x61, True), (0x61, False)])
         self.assertIsNone(self.view._text_sender)
         self.assertIsNone(self.view._text_progress)
 
     def test_changing_clients_cancels_the_old_send_without_affecting_the_new_one(self):
-        self.view._send_text_input("AB", 500)
+        self.view._send_text_input("ab", 500)
         old = self.view._text_sender
         self.assertTrue(self.client.pressed.wait(2))
         self.view.detach()
@@ -211,7 +211,7 @@ class TextSendWindowTest(unittest.TestCase):
 
         replacement.send_key = hold_current
         self.view.attach(replacement)
-        self.view._send_text_input("C", 5)
+        self.view._send_text_input("c", 5)
         current = self.view._text_sender
         old._thread.join(3)
         self.assertFalse(old._thread.is_alive())
@@ -219,23 +219,23 @@ class TextSendWindowTest(unittest.TestCase):
         self.assertIs(self.view._text_sender, current)
         allow_current.set()
         self.finish(current)
-        self.assertEqual(self.client.events, [(0x41, True), (0x41, False)])
-        self.assertEqual(replacement.events, [(0x43, True), (0x43, False)])
+        self.assertEqual(self.client.events, [(0x61, True), (0x61, False)])
+        self.assertEqual(replacement.events, [(0x63, True), (0x63, False)])
         self.warning.assert_not_called()
 
     def test_a_second_send_cannot_overlap_the_current_one(self):
-        self.view._send_text_input("AB", 500)
+        self.view._send_text_input("ab", 500)
         sender = self.view._text_sender
         self.assertTrue(self.client.pressed.wait(2))
-        self.view._send_text_input("C", 0)
+        self.view._send_text_input("c", 0)
         self.assertIs(self.view._text_sender, sender)
         self.view._text_progress.findChild(QPushButton).click()
         self.finish(sender)
-        self.assertEqual(self.client.events, [(0x41, True), (0x41, False)])
+        self.assertEqual(self.client.events, [(0x61, True), (0x61, False)])
 
     def test_a_network_error_closes_progress_and_reports_the_failure(self):
         self.client.send_key = mock.Mock(side_effect=OSError("send failed"))
-        self.view._send_text_input("A", 5)
+        self.view._send_text_input("a", 5)
         self.finish(self.view._text_sender)
         self.assertIsNone(self.view._text_sender)
         self.assertIsNone(self.view._text_progress)
