@@ -15,5 +15,5 @@
 # with this program. If not, see <https://www.gnu.org/licenses/>.
 """A multi-tab VNC viewer for macOS Screen Sharing and standard VNC servers."""
 
-__version__ = "0.20.0"
+__version__ = "0.20.1"
 __all__ = ["__version__"]

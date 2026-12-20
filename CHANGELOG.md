@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-20
+
+### Fixed
+
+- **Symbols typed with Ctrl+Shift+V arrive as themselves** (#49, reported by
+  @DaimySpapen). Text input never pressed Shift, so servers that turn each
+  character back into a physical key, such as QEMU/KVM consoles, typed
+  `!@#` as `123`. Shift is now held around capitals and symbols, as on a US
+  keyboard. On a server set to another keyboard layout, some symbols may
+  still come out wrong.
+
+### Changed
+
+- The About window and `--help` describe the viewer as multi-tab (#48).
+
 ## [0.20.0] - 2026-12-09
 
 ### Added
@@ -839,7 +854,8 @@ First public release.
 - The remote view read its client attribute during `__init__`, before it was
   assigned, because Qt dispatches an event from `setMouseTracking`.
 
-[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/riazhassan-za/openvncviewer/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/riazhassan-za/openvncviewer/compare/v0.18.0...v0.18.1
