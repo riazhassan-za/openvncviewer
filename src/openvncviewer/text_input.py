@@ -19,6 +19,13 @@ import threading
 
 from PySide6.QtCore import Signal, QObject
 
+SHIFT_L = 0xFFE1
+# Typed with Shift on a US keyboard. Some servers work that out from the
+# character, but QEMU presses the physical key behind it, so "!" without Shift
+# arrives as "1". It does fix up capitals, by pressing Caps Lock - which it
+# leaves on after the last one - so those get Shift too.
+SHIFTED = frozenset('~!@#$%^&*()_+{}|:"<>?ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+
 
 class TextSender(QObject):
     """Sends text to remote host by simulating individual key presses.
@@ -84,13 +91,16 @@ class TextSender(QObject):
 
                 keysym = self._char_to_keysym(char)
                 if keysym is not None:
-                    self._client.send_key(keysym, True)
+                    keys = [SHIFT_L, keysym] if char in SHIFTED else [keysym]
                     try:
+                        for key in keys:
+                            self._client.send_key(key, True)
                         self._stop_event.wait(self._delay_ms / 1000.0)
                     finally:
                         # Cancellation during the delay must still release
                         # the current key before any completion is reported.
-                        self._client.send_key(keysym, False)
+                        for key in reversed(keys):
+                            self._client.send_key(key, False)
                     sent += 1
                     self.progress.emit(sent, total)
                     if self._stop_event.wait(self._delay_ms / 1000.0):

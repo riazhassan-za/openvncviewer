@@ -1,10 +1,11 @@
 """Tests for the text input feature."""
 
+import threading
 import time
 import unittest
 from unittest.mock import Mock
 
-from openvncviewer.text_input import TextSender
+from openvncviewer.text_input import SHIFT_L, TextSender
 
 
 class TestTextSenderCharConversion(unittest.TestCase):
@@ -205,9 +206,63 @@ class TestTextSenderPassword(unittest.TestCase):
         if sender._thread:
             sender._thread.join(timeout=2.0)
 
-        # All characters should be processed
-        expected_calls = len(password) * 2  # press + release for each
+        # All characters should be processed: press + release for each, and
+        # the same again for Shift around P, @, ! and #
+        expected_calls = len(password) * 2 + 4 * 2
         self.assertEqual(mock_client.send_key.call_count, expected_calls)
+
+
+class TestTextSenderShift(unittest.TestCase):
+    """Shifted characters need Shift held: QEMU types the bare key otherwise."""
+
+    def send(self, text):
+        client = Mock()
+        sender = TextSender(client, delay_ms=0)
+        sender.send_text(text)
+        sender._thread.join(timeout=2.0)
+        return [call.args for call in client.send_key.call_args_list]
+
+    def test_shift_is_held_around_a_shifted_character_only(self):
+        self.assertEqual(self.send("1!a"), [
+            (ord("1"), True), (ord("1"), False),
+            (SHIFT_L, True), (ord("!"), True),
+            (ord("!"), False), (SHIFT_L, False),
+            (ord("a"), True), (ord("a"), False),
+        ])
+
+    def test_every_us_keyboard_character_is_typed_with_its_real_shift_state(self):
+        plain = "`1234567890-=[]\\;',./abcdefghijklmnopqrstuvwxyz \n\t"
+        shifted = '~!@#$%^&*()_+{}|:"<>?ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        # Between them, all of printable ASCII: nothing is left unclassified.
+        self.assertEqual(set(plain + shifted) - set("\n\t"),
+                         {chr(code) for code in range(0x20, 0x7F)})
+        for char in plain:
+            with self.subTest(char=char):
+                self.assertNotIn((SHIFT_L, True), self.send(char))
+        for char in shifted:
+            with self.subTest(char=char):
+                self.assertEqual(self.send(char)[0], (SHIFT_L, True))
+                self.assertEqual(self.send(char)[-1], (SHIFT_L, False))
+
+    def test_stopping_mid_character_releases_shift(self):
+        pressed = threading.Event()
+        calls = []
+
+        def send_key(keysym, down):
+            calls.append((keysym, down))
+            if (keysym, down) == (ord("!"), True):
+                pressed.set()
+
+        client = Mock()
+        client.send_key.side_effect = send_key
+        sender = TextSender(client, delay_ms=5000)
+        sender.send_text("!!")
+        self.assertTrue(pressed.wait(2.0))
+        sender.stop()
+        sender._thread.join(timeout=2.0)
+        self.assertFalse(sender._thread.is_alive())
+        self.assertEqual(calls, [(SHIFT_L, True), (ord("!"), True),
+                                 (ord("!"), False), (SHIFT_L, False)])
 
 
 if __name__ == '__main__':
